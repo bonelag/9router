@@ -1,13 +1,13 @@
 import { BaseExecutor } from "./base.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { PROVIDERS, PROVIDER_OAUTH } from "../config/providers.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, selectAnthropicBeta, mergeAnthropicBeta } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
-import { OAUTH_ENDPOINTS, buildKimiHeaders, NOUS_ATTRIBUTION } from "../config/appConstants.js";
+import { OAUTH_ENDPOINTS, buildKimiHeaders, NOUS_ATTRIBUTION, CLAUDE_SYSTEM_PROMPT } from "../config/appConstants.js";
 import { buildClineHeaders } from "../shared/clineAuth.js";
 import { buildKiroIdentityHeaders } from "../shared/kiroIdentity.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
-import { applyCustomHeaders } from "../utils/customHeaders.js";
+import { applyCustomHeaders, isClaudeCodeCustomHeaders } from "../utils/customHeaders.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
@@ -144,6 +144,38 @@ export class DefaultExecutor extends BaseExecutor {
     const baseUrl = credentials?.providerSpecificData?.baseUrl || "";
     const isOfficialAnthropic = baseUrl === "" || baseUrl.includes("api.anthropic.com");
     if (isOfficialAnthropic) return body;
+
+    if (isClaudeCodeCustomHeaders(credentials?.providerSpecificData)) {
+      // Node is explicitly configured to identify as Claude Code CLI (e.g. Custom
+      // User-Agent: claude-cli/...). Preserve Claude Code identity instead of
+      // stripping it, and ensure the Claude Code system prompt & metadata.user_id
+      // are present so Claude-Code-only relays accept the request.
+      const ccBlock = { type: "text", text: CLAUDE_SYSTEM_PROMPT };
+      if (Array.isArray(body.system)) {
+        const hasCcPrompt = body.system.some(
+          (block) => typeof block?.text === "string" && block.text.includes("You are Claude Code")
+        );
+        if (!hasCcPrompt) {
+          body.system = [ccBlock, ...body.system];
+        }
+      } else if (typeof body.system === "string" && body.system.trim()) {
+        body.system = body.system.includes("You are Claude Code")
+          ? [{ type: "text", text: body.system }]
+          : [ccBlock, { type: "text", text: body.system }];
+      } else {
+        body.system = [ccBlock];
+      }
+
+      if (!body.metadata?.user_id) {
+        const seed = credentials?.apiKey || credentials?.accessToken || this.provider;
+        const userHash = createHash("sha256").update(`cc-user:${seed}`).digest("hex");
+        body.metadata = {
+          ...(body.metadata || {}),
+          user_id: `user_${userHash}_account__session_${randomUUID()}`,
+        };
+      }
+      return body;
+    }
 
     // output_config.effort + extended thinking require Anthropic first-party betas.
     // agent_router maps those rejects to content-blocked even for "hi" when Basic Chat
@@ -320,9 +352,11 @@ export class DefaultExecutor extends BaseExecutor {
     }
 
     // Strip first-party Claude Code identity headers for non-Anthropic anthropic-compatible upstreams
+    // unless the user explicitly configured Claude Code CLI custom headers.
     if (this.provider?.startsWith?.("anthropic-compatible-")) {
       const baseUrl = credentials?.providerSpecificData?.baseUrl || "";
       const isOfficialAnthropic = baseUrl === "" || baseUrl.includes("api.anthropic.com");
+      const isClaudeCodeClient = isClaudeCodeCustomHeaders(credentials?.providerSpecificData);
       if (!isOfficialAnthropic) {
         // Some third-party Anthropic-compatible gateways require Bearer auth in
         // addition to x-api-key. Send both (x-api-key already set above) so
@@ -330,18 +364,28 @@ export class DefaultExecutor extends BaseExecutor {
         if (credentials.apiKey && !headers["Authorization"]) {
           headers["Authorization"] = `Bearer ${credentials.apiKey}`;
         }
-        delete headers["anthropic-dangerous-direct-browser-access"];
-        delete headers["Anthropic-Dangerous-Direct-Browser-Access"];
-        delete headers["x-app"];
-        delete headers["X-App"];
-        // Drop ALL Anthropic-Beta flags for third-party gateways. These are Anthropic
-        // first-party betas (claude-code, interleaved-thinking, effort, …) the reseller
-        // doesn't implement; some reject the request outright once a beta feature is
-        // actually exercised (e.g. extended thinking → "content-blocked"). A plain
-        // request without beta headers is the safe common denominator. Official
-        // api.anthropic.com is exempted above (isOfficialAnthropic).
-        delete headers["anthropic-beta"];
-        delete headers["Anthropic-Beta"];
+        if (isClaudeCodeClient) {
+          if (!headers["x-app"] && !headers["X-App"]) {
+            headers["x-app"] = "cli";
+          }
+          if (!headers["anthropic-beta"] && !headers["Anthropic-Beta"]) {
+            const beta = selectAnthropicBeta(model, body);
+            if (beta) headers["Anthropic-Beta"] = beta;
+          }
+        } else {
+          delete headers["anthropic-dangerous-direct-browser-access"];
+          delete headers["Anthropic-Dangerous-Direct-Browser-Access"];
+          delete headers["x-app"];
+          delete headers["X-App"];
+          // Drop ALL Anthropic-Beta flags for third-party gateways. These are Anthropic
+          // first-party betas (claude-code, interleaved-thinking, effort, …) the reseller
+          // doesn't implement; some reject the request outright once a beta feature is
+          // actually exercised (e.g. extended thinking → "content-blocked"). A plain
+          // request without beta headers is the safe common denominator. Official
+          // api.anthropic.com is exempted above (isOfficialAnthropic).
+          delete headers["anthropic-beta"];
+          delete headers["Anthropic-Beta"];
+        }
       }
     }
 

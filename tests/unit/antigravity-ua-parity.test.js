@@ -12,12 +12,15 @@ import { AntigravityExecutor } from "../../open-sse/executors/antigravity.js";
 const require = createRequire(import.meta.url);
 const mitm = require("../../src/mitm/antigravityIdeVersion.js");
 
-const EXPECTED_VERSION = "2.33.0";
+const EXPECTED_VERSION = "2.36.0";
+const EXPECTED_WINDOWS_UA = `antigravity/hub/${EXPECTED_VERSION} (os_type=windows; arch=amd64; aidev_client; cl=1031268331)`;
 
 describe("Antigravity UA parity", () => {
   it("replaces the version on a Hub UA and keeps hub/ plus the platform suffix", () => {
     expect(mitm.rewriteAntigravityUserAgent("antigravity/hub/2.24.0 darwin/arm64", "9.9.9"))
       .toBe("antigravity/hub/9.9.9 darwin/arm64");
+    expect(mitm.rewriteAntigravityUserAgent("antigravity/hub/2.34.0 (os_type=windows; arch=amd64; aidev_client; cl=123456)", "9.9.9"))
+      .toBe("antigravity/hub/9.9.9 (os_type=windows; arch=amd64; aidev_client; cl=123456)");
   });
 
   it("replaces the version on a bare UA and keeps the bare shape", () => {
@@ -35,15 +38,18 @@ describe("Antigravity UA parity", () => {
     expect(mitm.rewriteAntigravityUserAgent(ua, "9.9.9")).toBe(ua);
   });
 
-  it("builds the Hub UA as antigravity/hub/<version> darwin/arm64", () => {
-    expect(mitm.buildAntigravityUserAgent("9.9.9")).toBe("antigravity/hub/9.9.9 darwin/arm64");
+  it("builds the Windows Hub UA format for both custom versions and the 2.36.0 baseline", () => {
+    expect(mitm.buildAntigravityUserAgent("9.9.9"))
+      .toBe("antigravity/hub/9.9.9 (os_type=windows; arch=amd64; aidev_client)");
+    expect(mitm.buildAntigravityUserAgent("2.36.0"))
+      .toBe("antigravity/hub/2.36.0 (os_type=windows; arch=amd64; aidev_client; cl=1031268331)");
   });
 
   it("keeps the version and the executor UA on one source", () => {
     expect(ANTIGRAVITY_IDE_VERSION).toBe(mitm.ANTIGRAVITY_IDE_VERSION);
     expect(ANTIGRAVITY_IDE_VERSION).toBe(EXPECTED_VERSION);
     expect(ANTIGRAVITY_IDE_USER_AGENT).toBe(mitm.buildAntigravityUserAgent(mitm.ANTIGRAVITY_IDE_VERSION));
-    expect(ANTIGRAVITY_IDE_USER_AGENT).toBe(`antigravity/hub/${EXPECTED_VERSION} darwin/arm64`);
+    expect(ANTIGRAVITY_IDE_USER_AGENT).toBe(EXPECTED_WINDOWS_UA);
   });
 
   it("executor and registry both emit the single-source UA", () => {

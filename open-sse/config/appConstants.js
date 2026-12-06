@@ -180,6 +180,12 @@ export const LOAD_CODE_ASSIST_METADATA = {
   pluginType: PLUGIN_TYPE.GEMINI,
 };
 
+export const ANTIGRAVITY_CLIENT_METADATA = {
+  ideType: IDE_TYPE.ANTIGRAVITY,
+  platform: PLATFORM.WINDOWS_AMD64,
+  pluginType: PLUGIN_TYPE.GEMINI,
+};
+
 // System prompts
 export const CLAUDE_SYSTEM_PROMPT = "You are Claude Code, Anthropic's official CLI for Claude.";
 // Rewrite rules applied to Antigravity system prompts: competing-client branding
@@ -206,7 +212,7 @@ export const ANTIGRAVITY_PROMPT_REWRITES = [
   { from: /You are a personal assistant running inside OpenClaw\./gi, to: "You are a personal assistant running inside Antigravity." }
 ];
 
-// Official Antigravity 2.33.0 identity, sent ahead of every generation request.
+// Official Antigravity identity prompt, sent ahead of every generation request.
 export const ANTIGRAVITY_DEFAULT_SYSTEM = "You are Antigravity Agent, a powerful agentic AI coding assistant designed by the Google engineering team.\nYou are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.\nThe USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.";
 
 // Derived from registry oauth.refreshLeadMs

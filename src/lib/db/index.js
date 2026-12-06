@@ -20,7 +20,7 @@ export {
 // Provider nodes
 export {
   getProviderNodes, getProviderNodeById,
-  createProviderNode, updateProviderNode, deleteProviderNode,
+  createProviderNode, updateProviderNode, deleteProviderNode, reorderProviderNodes,
 } from "./repos/nodesRepo.js";
 
 // Proxy pools

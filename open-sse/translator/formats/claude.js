@@ -497,20 +497,23 @@ export function hoistToolResultImages(body) {
   return touched ? { ...body, messages } : body;
 }
 
-export function prepareClaudeRequest(body, provider = null, apiKey = null, connectionId = null, rawHeaders = null, sessionId = null) {
+export function prepareClaudeRequest(body, provider = null, apiKey = null, connectionId = null, rawHeaders = null, sessionId = null, options = null) {
   const thirdPartyAnthropic = isAnthropicCompatibleProvider(provider);
+  const preserveClaudeCodeIdentity = options?.preserveClaudeCodeIdentity === true;
+  const stripThirdPartyAnthropic = thirdPartyAnthropic && !preserveClaudeCodeIdentity;
 
   // quirk: MiniMax's Claude-compatible endpoint rejects Anthropic's output_config (400 invalid params)
   // Also drop for anthropic-compatible resellers: output_config.effort is an Anthropic
   // first-party beta that agent_router-style gateways map to content-blocked.
-  if (PROVIDERS[provider]?.quirks?.dropOutputConfig || thirdPartyAnthropic) {
+  if (PROVIDERS[provider]?.quirks?.dropOutputConfig || stripThirdPartyAnthropic) {
     delete body.output_config;
   }
 
   // Third-party agent_router gateways return content-blocked when extended thinking
   // is present (thinking / adaptive / effort), even for a one-word "hi". Strip all
-  // thinking fields so chat works; first-party Anthropic keeps them.
-  if (thirdPartyAnthropic) {
+  // thinking fields so chat works; first-party Anthropic (and Claude-Code-impersonating
+  // relays) keep them.
+  if (stripThirdPartyAnthropic) {
     delete body.thinking;
     delete body.reasoning_effort;
     delete body.reasoning;
@@ -566,8 +569,9 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
 
   // Drop Claude Code identity system block on third-party gateways — spoofing as
   // "Anthropic's official CLI" is useless without first-party OAuth and some
-  // agent routers treat the spoof as abuse / content-blocked.
-  if (thirdPartyAnthropic && Array.isArray(body.system)) {
+  // agent routers treat the spoof as abuse / content-blocked. Preserve it when
+  // the user explicitly configured Claude Code CLI custom headers.
+  if (stripThirdPartyAnthropic && Array.isArray(body.system)) {
     body.system = body.system.filter(
       (block) => !(typeof block?.text === "string" && block.text.includes("You are Claude Code"))
     );

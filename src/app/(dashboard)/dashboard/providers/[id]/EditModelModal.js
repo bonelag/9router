@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import PropTypes from "prop-types";
-import { Button, Input, Modal, Select } from "@/shared/components";
+import { Button, Input, Modal, Select, Toggle } from "@/shared/components";
 
 const DEFAULT_EFFORT_LEVELS = ["none", "auto", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -39,6 +39,12 @@ export default function EditModelModal({
       : [];
     return saved.length ? saved : activeConnectionIds;
   });
+  const [customPromptEnabled, setCustomPromptEnabled] = useState(
+    () => override?.customPromptEnabled === true
+  );
+  const [customPrompt, setCustomPrompt] = useState(
+    () => (typeof override?.customPrompt === "string" ? override.customPrompt : "")
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -82,6 +88,8 @@ export default function EditModelModal({
         contextWindow: parsedContextWindow,
         effort: effort || null,
         accountIds: accountPatch,
+        customPromptEnabled,
+        customPrompt: customPrompt.trim() ? customPrompt : null,
       });
       onClose();
     } catch (saveError) {
@@ -96,7 +104,13 @@ export default function EditModelModal({
     setSaving(true);
     setError("");
     try {
-      await onSave(model.id, { contextWindow: null, effort: null, accountIds: null });
+      await onSave(model.id, {
+        contextWindow: null,
+        effort: null,
+        accountIds: null,
+        customPromptEnabled: false,
+        customPrompt: null,
+      });
       onClose();
     } catch (resetError) {
       setError(resetError.message || "Failed to reset model settings");
@@ -106,7 +120,11 @@ export default function EditModelModal({
   };
 
   const hasOverride = Boolean(
-    override?.contextWindow || override?.effort || (Array.isArray(override?.accountIds) && override.accountIds.length)
+    override?.contextWindow
+    || override?.effort
+    || (Array.isArray(override?.accountIds) && override.accountIds.length)
+    || override?.customPromptEnabled
+    || override?.customPrompt
   );
 
   return (
@@ -144,6 +162,38 @@ export default function EditModelModal({
           options={[{ value: "__default__", label: "Default (client / model)" }, ...effortOptions]}
           hint="Highest priority — overrides the request, model suffix and provider-level thinking config."
         />
+
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-text-main">Custom System Prompt</p>
+              <p className="mt-0.5 text-xs text-text-muted">
+                Inject into the request&apos;s <code className="font-mono">system</code> field for this model only.
+              </p>
+            </div>
+            <Toggle
+              size="sm"
+              checked={customPromptEnabled}
+              onChange={setCustomPromptEnabled}
+            />
+          </div>
+
+          {customPromptEnabled && (
+            <div className="flex flex-col gap-1.5">
+              <textarea
+                aria-label="Custom System Prompt"
+                rows={4}
+                value={customPrompt}
+                onChange={(event) => setCustomPrompt(event.target.value)}
+                placeholder="e.g. Always reply concisely in Vietnamese."
+                className="w-full py-2 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-all duration-150 ease-out resize-y"
+              />
+              <p className="text-xs text-text-muted">
+                Applies only when calling this model. Empty text injects nothing.
+              </p>
+            </div>
+          )}
+        </div>
 
         {activeConnections.length > 1 && (
           <div>
@@ -225,6 +275,8 @@ EditModelModal.propTypes = {
     contextWindow: PropTypes.number,
     effort: PropTypes.string,
     accountIds: PropTypes.arrayOf(PropTypes.string),
+    customPromptEnabled: PropTypes.bool,
+    customPrompt: PropTypes.string,
   }),
   defaultContextWindow: PropTypes.number,
   thinkingLevels: PropTypes.arrayOf(PropTypes.string),

@@ -10,6 +10,7 @@ export {
   createProviderNode,
   updateProviderNode,
   deleteProviderNode,
+  reorderProviderNodes,
   getProxyPools,
   getProxyPoolById,
   createProxyPool,

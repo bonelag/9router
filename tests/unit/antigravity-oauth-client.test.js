@@ -47,4 +47,18 @@ describe("antigravity oauth client (deduped)", () => {
     expect(src).not.toContain(EXPECTED.clientSecret); // antigravity secret no longer hardcoded here
     expect(src).not.toContain(GOOGLE.clientSecret);   // gemini secret no longer hardcoded here
   });
+
+  it("pins Antigravity client metadata to Windows amd64 profile", async () => {
+    const { ANTIGRAVITY_CONFIG, getAntigravityOAuthClientMetadata } = await import(
+      "../../src/lib/oauth/constants/oauth.js"
+    );
+    const { ANTIGRAVITY_CLIENT_METADATA } = await import("../../open-sse/config/appConstants.js");
+    const antigravityProviderMod = await import("../../src/lib/oauth/providers/antigravity.js");
+
+    const expectedWindowsMeta = { ideType: 9, platform: 5, pluginType: 2 };
+    expect(getAntigravityOAuthClientMetadata()).toEqual(expectedWindowsMeta);
+    expect(JSON.parse(ANTIGRAVITY_CONFIG.loadCodeAssistClientMetadata)).toEqual(expectedWindowsMeta);
+    expect(ANTIGRAVITY_CLIENT_METADATA).toEqual(expectedWindowsMeta);
+    expect(antigravityProviderMod.default).toBeDefined();
+  });
 });

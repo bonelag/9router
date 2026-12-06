@@ -2,7 +2,7 @@
  * Google usage handlers (Gemini CLI + Antigravity)
  */
 
-import { CLIENT_METADATA } from "../../config/appConstants.js";
+import { ANTIGRAVITY_CLIENT_METADATA, CLIENT_METADATA } from "../../config/appConstants.js";
 import { ANTIGRAVITY_IDE_USER_AGENT, ANTIGRAVITY_IDE_VERSION, ANTIGRAVITY_OAUTH_CLIENT } from "../../providers/shared.js";
 import { U, parseResetTime, normalizeCloudCodeProjectId, fetchWithTimeout } from "./shared.js";
 import { fetchAntigravityWeeklyQuota } from "./antigravity-weekly.js";
@@ -342,7 +342,7 @@ async function getAntigravitySubscriptionInfo(accessToken, proxyOptions = null) 
         "User-Agent": ANTIGRAVITY_CONFIG.userAgent,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ metadata: CLIENT_METADATA, mode: 1 }),
+      body: JSON.stringify({ metadata: ANTIGRAVITY_CLIENT_METADATA, mode: 1 }),
     }, 10000, proxyOptions);
 
     if (!response.ok) return null;

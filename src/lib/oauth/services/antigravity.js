@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import open from "open";
-import { ANTIGRAVITY_CONFIG, getOAuthClientMetadata } from "../constants/oauth.js";
+import { ANTIGRAVITY_CONFIG, getAntigravityOAuthClientMetadata } from "../constants/oauth.js";
 import { getServerCredentials } from "../config/index.js";
 import { startLocalServer } from "../utils/server.js";
 import { spinner as createSpinner } from "../utils/ui.js";
@@ -93,7 +93,7 @@ export class AntigravityService {
    * Uses numeric enum values matching Antigravity binary ClientMetadata.
    */
   getMetadata() {
-    return getOAuthClientMetadata();
+    return getAntigravityOAuthClientMetadata();
   }
 
   /**

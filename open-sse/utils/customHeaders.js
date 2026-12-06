@@ -20,6 +20,44 @@ export function hasCustomHeaders(providerSpecificData) {
 }
 
 /**
+ * Detect whether a compatible provider node is explicitly configured to identify
+ * as Claude Code CLI (e.g. Custom User-Agent: `claude-cli/2.1.0 (external, cli)`
+ * or `x-app: cli`).
+ *
+ * @param {object|null|undefined} providerSpecificData
+ * @returns {boolean}
+ */
+export function isClaudeCodeCustomHeaders(providerSpecificData) {
+  const psd = providerSpecificData || {};
+  if (!psd.headersEnabled || !Array.isArray(psd.customHeaders)) return false;
+  return psd.customHeaders.some((h) => {
+    const key = String(h?.key || "").trim().toLowerCase();
+    const value = String(h?.value || "").trim().toLowerCase();
+    if (key === "user-agent") {
+      return value.includes("claude-cli") || value.includes("claude-code");
+    }
+    return key === "x-app" && value === "cli";
+  });
+}
+
+/**
+ * Resolve the Anthropic-compatible `/messages` endpoint from a node baseUrl
+ * without duplicating `/v1` when the baseUrl already ends with `/v1`.
+ *
+ * @param {string} baseUrl
+ * @returns {string}
+ */
+export function resolveAnthropicCompatibleMessagesUrl(baseUrl) {
+  let normalized = String(baseUrl || "").trim().replace(/\/+$/, "");
+  if (normalized.endsWith("/messages")) {
+    normalized = normalized.slice(0, -"/messages".length);
+  }
+  return normalized.endsWith("/v1")
+    ? `${normalized}/messages`
+    : `${normalized}/v1/messages`;
+}
+
+/**
  * Merge user-defined custom headers into an outgoing header object, in place.
  *
  * @param {Record<string,string>} headers - header object mutated in place

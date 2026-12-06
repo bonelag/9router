@@ -41,13 +41,21 @@ export const QODER_CN_CONFIG = { ...PROVIDER_OAUTH["qoder-cn"] };
 // iFlow OAuth Configuration (Authorization Code)
 export const IFLOW_CONFIG = { ...PROVIDER_OAUTH["iflow"] };
 
+/**
+ * Get Antigravity client metadata locked to Windows amd64 (`PLATFORM.WINDOWS_AMD64 = 5`).
+ * @returns {{ ideType: number, platform: number, pluginType: number }}
+ */
+export function getAntigravityOAuthClientMetadata() {
+  return { ideType: 9, platform: 5, pluginType: 2 };
+}
+
 // Antigravity OAuth Configuration (Standard OAuth2 with Google)
 // clientId/clientSecret from ANTIGRAVITY_OAUTH_CLIENT (shared.js) — not stored in registry
-// loadCodeAssistClientMetadata is dynamic (runtime platform detection)
+// loadCodeAssistClientMetadata uses Windows amd64 profile matching Antigravity Desktop Hub
 export const ANTIGRAVITY_CONFIG = {
   ...ANTIGRAVITY_OAUTH_CLIENT,
   ...PROVIDER_OAUTH["antigravity"],
-  loadCodeAssistClientMetadata: JSON.stringify({ ideType: 9, platform: getOAuthPlatformEnum(), pluginType: 2 }),
+  loadCodeAssistClientMetadata: JSON.stringify(getAntigravityOAuthClientMetadata()),
 };
 
 /**

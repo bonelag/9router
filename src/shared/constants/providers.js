@@ -100,6 +100,14 @@ export function isCustomEmbeddingProvider(providerId) {
   return typeof providerId === "string" && providerId.startsWith(CUSTOM_EMBEDDING_PREFIX);
 }
 
+export function isCustomProviderId(providerId) {
+  return (
+    isOpenAICompatibleProvider(providerId) ||
+    isAnthropicCompatibleProvider(providerId) ||
+    isCustomEmbeddingProvider(providerId)
+  );
+}
+
 // All providers (combined)
 export const AI_PROVIDERS = { ...FREE_PROVIDERS, ...FREE_TIER_PROVIDERS, ...OAUTH_PROVIDERS, ...APIKEY_PROVIDERS, ...WEB_COOKIE_PROVIDERS };
 

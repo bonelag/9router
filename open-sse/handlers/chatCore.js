@@ -64,6 +64,66 @@ export function stripContinuityFields(body) {
   return body;
 }
 
+function clonePromptTargets(body) {
+  if (!body || typeof body !== "object") return body;
+  const copy = { ...body };
+  if (Array.isArray(copy.system)) {
+    copy.system = copy.system.map((item) => (item && typeof item === "object" ? { ...item } : item));
+  }
+  if (Array.isArray(copy.messages)) {
+    copy.messages = copy.messages.map((msg) => (
+      msg && typeof msg === "object"
+        ? { ...msg, ...(Array.isArray(msg.content) ? { content: msg.content.map((p) => (p && typeof p === "object" ? { ...p } : p)) } : {}) }
+        : msg
+    ));
+  }
+  if (Array.isArray(copy.input)) {
+    copy.input = copy.input.map((item) => (
+      item && typeof item === "object"
+        ? { ...item, ...(Array.isArray(item.content) ? { content: item.content.map((p) => (p && typeof p === "object" ? { ...p } : p)) } : {}) }
+        : item
+    ));
+  }
+  if (copy.systemInstruction && typeof copy.systemInstruction === "object") {
+    copy.systemInstruction = {
+      ...copy.systemInstruction,
+      ...(Array.isArray(copy.systemInstruction.parts) ? { parts: [...copy.systemInstruction.parts] } : {}),
+    };
+  }
+  if (copy.system_instruction && typeof copy.system_instruction === "object") {
+    copy.system_instruction = {
+      ...copy.system_instruction,
+      ...(Array.isArray(copy.system_instruction.parts) ? { parts: [...copy.system_instruction.parts] } : {}),
+    };
+  }
+  if (copy.request && typeof copy.request === "object") {
+    copy.request = clonePromptTargets(copy.request);
+  }
+  if (copy.conversationState && typeof copy.conversationState === "object") {
+    copy.conversationState = {
+      ...copy.conversationState,
+      ...(Array.isArray(copy.conversationState.history)
+        ? {
+            history: copy.conversationState.history.map((item) => (
+              item?.userInputMessage
+                ? { ...item, userInputMessage: { ...item.userInputMessage } }
+                : item
+            )),
+          }
+        : {}),
+      ...(copy.conversationState.currentMessage?.userInputMessage
+        ? {
+            currentMessage: {
+              ...copy.conversationState.currentMessage,
+              userInputMessage: { ...copy.conversationState.currentMessage.userInputMessage },
+            },
+          }
+        : {}),
+    };
+  }
+  return copy;
+}
+
 export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, modelOverride, requestSignal }) {
   const { provider, model } = modelInfo;
   const requestStartTime = Date.now();
@@ -348,6 +408,17 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Custom prompt: user-authored instruction, independent of the savers above
   if (customPromptEnabled && injectCustomPrompt(translatedBody, finalFormat, customPrompt)) {
     xf.push(`CUSTOMPROMPT:${customPrompt.trim().length}c`);
+  }
+
+  // Per-model custom system prompt: applies only to this target model.
+  // Clone prompt containers so a combo fallback never leaks one member's prompt into the next.
+  const modelCustomPromptEnabled = modelOverride?.customPromptEnabled === true;
+  const modelCustomPrompt = typeof modelOverride?.customPrompt === "string" ? modelOverride.customPrompt : "";
+  if (modelCustomPromptEnabled && modelCustomPrompt.trim()) {
+    translatedBody = clonePromptTargets(translatedBody);
+    if (injectCustomPrompt(translatedBody, finalFormat, modelCustomPrompt)) {
+      xf.push(`MODELPROMPT:${modelCustomPrompt.trim().length}c`);
+    }
   }
 
   // PXPIPE: image bulky context (Claude-format bodies only), last saver before dispatch

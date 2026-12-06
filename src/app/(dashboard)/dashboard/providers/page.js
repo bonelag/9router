@@ -1,7 +1,23 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
+import {
+  DndContext,
+  DragOverlay,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  rectSortingStrategy,
+  sortableKeyboardCoordinates,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import {
   Card,
   CardSkeleton,
@@ -25,7 +41,14 @@ import { useNotificationStore } from "@/store/notificationStore";
 import { useHeaderSearchStore } from "@/store/headerSearchStore";
 import ModelAvailabilityBadge from "./components/ModelAvailabilityBadge";
 import AddCompatibleModal from "./components/AddCompatibleModal";
-import { STATUS_FILTER_OPTIONS, matchesStatusFilter } from "./utils";
+import {
+  STATUS_FILTER_OPTIONS,
+  isCustomProviderNode,
+  mapCustomProviderNode,
+  matchesStatusFilter,
+  reorderCustomProviderNodes,
+  sortProviderNodesByOrder,
+} from "./utils";
 
 function getStatusDisplay(connected, error, errorCode) {
   const parts = [];
@@ -107,10 +130,18 @@ export default function ProvidersPage() {
   const [testingMode, setTestingMode] = useState(null);
   const [testResults, setTestResults] = useState(null);
   const [statusFilter, setStatusFilter] = useState("all");
+  const [activeCustomId, setActiveCustomId] = useState(null);
+  const suppressCardClickRef = useRef(false);
+  const reorderSeqRef = useRef(0);
   const notify = useNotificationStore();
   const searchQuery = useHeaderSearchStore((s) => s.query);
   const registerSearch = useHeaderSearchStore((s) => s.register);
   const unregisterSearch = useHeaderSearchStore((s) => s.unregister);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   useEffect(() => {
     registerSearch("Search providers...");
@@ -154,7 +185,7 @@ export default function ProvidersPage() {
       try {
         const [connectionsRes, nodesRes] = await Promise.all([
           fetch("/api/providers"),
-          fetch("/api/provider-nodes"),
+          fetch("/api/provider-nodes", { cache: "no-store" }),
         ]);
         const connectionsData = await connectionsRes.json();
         const nodesData = await nodesRes.json();
@@ -263,30 +294,61 @@ export default function ProvidersPage() {
     }
   };
 
-  const compatibleProviders = providerNodes
-    .filter((node) => node.type === "openai-compatible")
-    .map((node) => ({
-      id: node.id,
-      name: node.name || "OpenAI Compatible",
-      color: "#10A37F",
-      textIcon: "OC",
-      apiType: node.apiType,
-    }))
+  const customProviders = sortProviderNodesByOrder(providerNodes)
+    .filter(isCustomProviderNode)
+    .map(mapCustomProviderNode)
     .filter(
       (p) => matchSearch(p.name) && matchStatus(getProviderStats(p.id, "apikey")),
     );
 
-  const anthropicCompatibleProviders = providerNodes
-    .filter((node) => node.type === "anthropic-compatible")
-    .map((node) => ({
-      id: node.id,
-      name: node.name || "Anthropic Compatible",
-      color: "#D97757",
-      textIcon: "AC",
-    }))
-    .filter(
-      (p) => matchSearch(p.name) && matchStatus(getProviderStats(p.id, "apikey")),
-    );
+  const activeCustomProvider = activeCustomId
+    ? customProviders.find((p) => p.id === activeCustomId) || null
+    : null;
+
+  const handleCustomDragStart = (event) => {
+    suppressCardClickRef.current = true;
+    setActiveCustomId(event.active?.id ?? null);
+  };
+
+  const clearDragSuppression = () => {
+    setActiveCustomId(null);
+    setTimeout(() => {
+      suppressCardClickRef.current = false;
+    }, 0);
+  };
+
+  const handleCustomDragEnd = async (event) => {
+    const { active, over } = event;
+    clearDragSuppression();
+    if (!over || active.id === over.id) return;
+
+    const previousNodes = providerNodes;
+    const nextNodes = reorderCustomProviderNodes(previousNodes, active.id, over.id);
+    if (nextNodes === previousNodes) return;
+
+    setProviderNodes(nextNodes);
+    const orderedIds = nextNodes.filter(isCustomProviderNode).map((n) => n.id);
+    const seq = ++reorderSeqRef.current;
+
+    try {
+      const res = await fetch("/api/provider-nodes/reorder", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderedIds }),
+      });
+      if (!res.ok) throw new Error("Failed to reorder custom providers");
+      const data = await res.json().catch(() => null);
+      if (seq === reorderSeqRef.current && Array.isArray(data?.nodes)) {
+        setProviderNodes(data.nodes);
+      }
+    } catch (error) {
+      console.error("Error reordering custom providers:", error);
+      if (seq === reorderSeqRef.current) {
+        setProviderNodes(previousNodes);
+      }
+      notify.error("Failed to save custom provider order");
+    }
+  };
 
   // Dual-auth providers (oauth + apikey) store API keys as authType "apikey"
   // (and sometimes "api_key"). Card stats must count both so totals match detail.
@@ -399,8 +461,7 @@ export default function ProvidersPage() {
     freeTierEntries.length > 0 ||
     apikeyEntries.length > 0 ||
     webCookieEntries.length > 0 ||
-    compatibleProviders.length > 0 ||
-    anthropicCompatibleProviders.length > 0;
+    customProviders.length > 0;
 
   return (
     <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
@@ -456,29 +517,53 @@ export default function ProvidersPage() {
             </Button>
           </div>
         </div>
-        {compatibleProviders.length === 0 &&
-        anthropicCompatibleProviders.length === 0 ? (
+        {customProviders.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-2 border border-dashed border-border rounded-xl text-text-muted text-sm">
             <span className="material-symbols-outlined text-[18px]">extension</span>
             <span>No custom providers — use buttons above to add OpenAI/Anthropic compatible endpoints</span>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-            {[...compatibleProviders, ...anthropicCompatibleProviders].map(
-              (info) => (
-                <ApiKeyProviderCard
-                  key={info.id}
-                  providerId={info.id}
-                  provider={info}
-                  stats={getProviderStats(info.id, "apikey")}
-                  authType="compatible"
-                  onToggle={(active) =>
-                    handleToggleProvider(info.id, "apikey", active)
-                  }
-                />
-              ),
-            )}
-          </div>
+          <DndContext
+            id="custom-providers-dnd"
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragStart={handleCustomDragStart}
+            onDragEnd={handleCustomDragEnd}
+            onDragCancel={clearDragSuppression}
+          >
+            <SortableContext
+              items={customProviders.map((p) => p.id)}
+              strategy={rectSortingStrategy}
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+                {customProviders.map((info) => (
+                  <SortableCustomProviderCard
+                    key={info.id}
+                    providerId={info.id}
+                    provider={info}
+                    stats={getProviderStats(info.id, "apikey")}
+                    onToggle={(active) =>
+                      handleToggleProvider(info.id, "apikey", active)
+                    }
+                    suppressClickRef={suppressCardClickRef}
+                  />
+                ))}
+              </div>
+            </SortableContext>
+            <DragOverlay>
+              {activeCustomProvider ? (
+                <div className="h-full w-full pointer-events-none opacity-95 shadow-2xl rounded-xl">
+                  <ApiKeyProviderCard
+                    providerId={activeCustomProvider.id}
+                    provider={activeCustomProvider}
+                    stats={getProviderStats(activeCustomProvider.id, "apikey")}
+                    authType="compatible"
+                    draggableCard
+                  />
+                </div>
+              ) : null}
+            </DragOverlay>
+          </DndContext>
         )}
       </div>
 
@@ -748,7 +833,7 @@ function ProviderCard({ providerId, provider, stats, authType, onToggle }) {
                 {allDisabled ? (
                   <Badge variant="default" size="sm">
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[12px]">
+                      <span className="material-symbols-outlined !text-[12px] leading-none">
                         pause_circle
                       </span>
                       Disabled
@@ -810,12 +895,69 @@ ProviderCard.propTypes = {
   onToggle: PropTypes.func,
 };
 
+function SortableCustomProviderCard({
+  providerId,
+  provider,
+  stats,
+  onToggle,
+  suppressClickRef,
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: providerId });
+
+  const { onKeyDown: dragHandleKeyDown, ...pointerListeners } = listeners || {};
+
+  const style = {
+    transform: CSS.Translate.toString(transform),
+    transition,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`min-w-0 h-full touch-none ${isDragging ? "opacity-35" : ""}`}
+      {...pointerListeners}
+    >
+      <ApiKeyProviderCard
+        providerId={providerId}
+        provider={provider}
+        stats={stats}
+        authType="compatible"
+        onToggle={onToggle}
+        draggableCard
+        suppressClickRef={suppressClickRef}
+        dragHandleAttributes={attributes}
+        dragHandleKeyDown={dragHandleKeyDown}
+      />
+    </div>
+  );
+}
+
+SortableCustomProviderCard.propTypes = {
+  providerId: PropTypes.string.isRequired,
+  provider: PropTypes.object.isRequired,
+  stats: PropTypes.object.isRequired,
+  onToggle: PropTypes.func,
+  suppressClickRef: PropTypes.shape({ current: PropTypes.bool }),
+};
+
 function ApiKeyProviderCard({
   providerId,
   provider,
   stats,
   authType,
   onToggle,
+  draggableCard = false,
+  suppressClickRef = null,
+  dragHandleAttributes = null,
+  dragHandleKeyDown = null,
 }) {
   const { connected, error, errorCode, errorTime, allDisabled } = stats;
   const isCompatible = providerId.startsWith(OPENAI_COMPATIBLE_PREFIX);
@@ -846,11 +988,36 @@ function ApiKeyProviderCard({
   };
 
   return (
-    <Link href={`/dashboard/providers/${providerId}`} className="group min-w-0">
+    <Link
+      href={`/dashboard/providers/${providerId}`}
+      draggable={false}
+      onClick={(e) => {
+        if (suppressClickRef?.current) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+      className="group block h-full min-w-0"
+    >
       <Card
         padding="xs"
-        className={`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${allDisabled ? "opacity-50" : ""}`}
+        className={`relative h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors ${draggableCard ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${allDisabled ? "opacity-50" : ""}`}
       >
+        {draggableCard && dragHandleAttributes && (
+          <button
+            type="button"
+            {...dragHandleAttributes}
+            onKeyDown={dragHandleKeyDown || undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            aria-label={`Reorder ${provider.name}`}
+            className="sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-2 focus:z-10 focus:rounded focus:bg-surface focus:px-1.5 focus:py-0.5 focus:text-[11px] focus:text-primary"
+          >
+            Reorder
+          </button>
+        )}
         <div className="flex min-w-0 items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             <div
@@ -876,7 +1043,7 @@ function ApiKeyProviderCard({
                 {allDisabled ? (
                   <Badge variant="default" size="sm">
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[12px]">
+                      <span className="material-symbols-outlined !text-[12px] leading-none">
                         pause_circle
                       </span>
                       Disabled
@@ -909,10 +1076,11 @@ function ApiKeyProviderCard({
             {stats.total > 0 && (
               <div
                 className="opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  onToggle(!allDisabled ? false : true);
+                  onToggle?.(!allDisabled ? false : true);
                 }}
               >
                 <Toggle
@@ -947,6 +1115,10 @@ ApiKeyProviderCard.propTypes = {
   }).isRequired,
   authType: PropTypes.string,
   onToggle: PropTypes.func,
+  draggableCard: PropTypes.bool,
+  suppressClickRef: PropTypes.shape({ current: PropTypes.bool }),
+  dragHandleAttributes: PropTypes.object,
+  dragHandleKeyDown: PropTypes.func,
 };
 
 function ProviderTestResultsView({ results }) {

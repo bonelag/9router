@@ -303,7 +303,7 @@ describe("fetchAntigravityWeeklyQuota", () => {
         method: "POST",
         headers: expect.objectContaining({
           "Authorization": "Bearer token",
-          "User-Agent": "antigravity/hub/2.33.0 darwin/arm64",
+          "User-Agent": "antigravity/hub/2.36.0 (os_type=windows; arch=amd64; aidev_client; cl=1031268331)",
           "Content-Type": "application/json",
           "X-Client-Name": "antigravity",
         }),

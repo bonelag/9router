@@ -3,13 +3,13 @@ import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { testProxyUrl } from "@/lib/network/proxyTest";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
-import { customProviderFetch } from "open-sse/utils/customHeaders.js";
+import { customProviderFetch, isClaudeCodeCustomHeaders, resolveAnthropicCompatibleMessagesUrl } from "open-sse/utils/customHeaders.js";
 import { ANTIGRAVITY_IDE_USER_AGENT } from "open-sse/providers/shared.js";
 import { probeBedrockCredentials } from "open-sse/executors/bedrock.js";
 import { resolveOllamaLocalHost, PROVIDERS } from "open-sse/config/providers.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { buildKiroIdentityHeaders } from "open-sse/shared/kiroIdentity.js";
-import { CODEX_CLI_VERSION } from "open-sse/config/appConstants.js";
+import { CODEX_CLI_VERSION, CLAUDE_SYSTEM_PROMPT } from "open-sse/config/appConstants.js";
 import { GROK_CLI_PAGER_USER_AGENT, GROK_CLI_VERSION } from "open-sse/config/grokCli.js";
 import {
   NOUS_CHAT_COMPLETIONS_URL,
@@ -226,6 +226,13 @@ const CLOUD_CODE_ASSIST_TEST_BODY = JSON.stringify({
     pluginType: "GEMINI",
   },
 });
+const ANTIGRAVITY_TEST_BODY = JSON.stringify({
+  metadata: {
+    ideType: "ANTIGRAVITY",
+    platform: "WINDOWS_AMD64",
+    pluginType: "GEMINI",
+  },
+});
 
 function parseProviderErrorMessage(bodyText, fallback) {
   if (!bodyText) return fallback;
@@ -241,9 +248,11 @@ function parseProviderErrorMessage(bodyText, fallback) {
 }
 
 async function probeCloudCodeAssistAccess(connection, accessToken, effectiveProxy = null) {
-  const userAgent = connection.provider === "antigravity"
+  const isAntigravity = connection.provider === "antigravity";
+  const userAgent = isAntigravity
     ? (ANTIGRAVITY_CONFIG.loadCodeAssistUserAgent || ANTIGRAVITY_IDE_USER_AGENT)
     : "google-api-nodejs-client/9.15.1 gemini-cli/0.34.0";
+  const body = isAntigravity ? ANTIGRAVITY_TEST_BODY : CLOUD_CODE_ASSIST_TEST_BODY;
 
   const res = await fetchWithConnectionProxy(CLOUD_CODE_ASSIST_TEST_URL, {
     method: "POST",
@@ -252,7 +261,7 @@ async function probeCloudCodeAssistAccess(connection, accessToken, effectiveProx
       "Content-Type": "application/json",
       "User-Agent": userAgent,
     },
-    body: CLOUD_CODE_ASSIST_TEST_BODY,
+    body,
   }, effectiveProxy);
 
   if (res.ok) return { valid: true, error: null };
@@ -547,13 +556,12 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
   }
 
   if (isAnthropicCompatibleProvider(connection.provider)) {
-    let modelsBase = connection.providerSpecificData?.baseUrl;
+    const modelsBase = connection.providerSpecificData?.baseUrl;
     if (!modelsBase) return { valid: false, error: "Missing base URL" };
     try {
-      modelsBase = modelsBase.replace(/\/$/, "");
-      if (modelsBase.endsWith("/messages")) modelsBase = modelsBase.slice(0, -9);
-      const messagesUrl = `${modelsBase}/v1/messages`;
+      const messagesUrl = resolveAnthropicCompatibleMessagesUrl(modelsBase);
       const model = connection.defaultModel || "claude-3-haiku-20240307";
+      const isClaudeCode = isClaudeCodeCustomHeaders(connection.providerSpecificData);
 
       const res = await customProviderFetch(messagesUrl, {
         method: "POST",
@@ -562,11 +570,13 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
           "anthropic-version": "2023-06-01",
           "content-type": "application/json",
           "Authorization": `Bearer ${connection.apiKey}`,
+          ...(isClaudeCode ? { "x-app": "cli", "anthropic-beta": "claude-code-20250219" } : {}),
         },
         providerSpecificData: connection.providerSpecificData,
         body: JSON.stringify({
           model,
           max_tokens: 1,
+          ...(isClaudeCode ? { system: [{ type: "text", text: CLAUDE_SYSTEM_PROMPT }] } : {}),
           messages: [{ role: "user", content: "test" }],
         }),
         proxyOptions: effectiveProxy ? {

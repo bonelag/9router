@@ -6,10 +6,12 @@ import Modal from "@/shared/components/Modal";
 import Input from "@/shared/components/Input";
 import Button from "@/shared/components/Button";
 import Badge from "@/shared/components/Badge";
-import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
+import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
 import Select from "@/shared/components/Select";
+import { StandardJsonPanel, fetchConnectionCredentials } from "@/shared/components/ConnectionJsonModal";
+import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 
-export default function EditConnectionModal({ isOpen, connection, proxyPools, onSave, onClose }) {
+export default function EditConnectionModal({ isOpen, connection, proxyPools, isLocalhost = false, onSave, onClose }) {
   const [formData, setFormData] = useState({
     name: "",
     priority: 1,
@@ -30,14 +32,44 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [initialCustomApiKey, setInitialCustomApiKey] = useState(null);
+  const [showApiKey, setShowApiKey] = useState(true);
+  const [showStandardJson, setShowStandardJson] = useState(false);
+  const { copied, copy } = useCopyToClipboard();
+
+  const isCustomProvider = isCustomProviderId(connection?.provider);
+  const canRevealCustomApiKey = Boolean(isLocalhost && isCustomProvider);
+  const canViewStandardJson = Boolean(isLocalhost && !isCustomProvider && connection?.id);
 
   useEffect(() => {
-    if (connection) {
+    let cancelled = false;
+
+    if (connection && isOpen) {
+      const preloadedKey = canRevealCustomApiKey && typeof connection.apiKey === "string"
+        ? connection.apiKey
+        : null;
       setFormData({
         name: connection.name || "",
         priority: connection.priority || 1,
-        apiKey: "",
+        apiKey: preloadedKey ?? "",
       });
+      setInitialCustomApiKey(preloadedKey);
+      setShowApiKey(true);
+      setShowStandardJson(false);
+
+      if (canRevealCustomApiKey && preloadedKey === null && connection.id) {
+        fetchConnectionCredentials(connection.id)
+          .then((data) => {
+            if (cancelled || typeof data?.apiKey !== "string") return;
+            setInitialCustomApiKey(data.apiKey);
+            setFormData((prev) => ({
+              ...prev,
+              apiKey: prev.apiKey || data.apiKey,
+            }));
+          })
+          .catch(() => {});
+      }
+
       // Load Azure-specific data if present
       if (connection.provider === "azure" && connection.providerSpecificData) {
         setAzureData({
@@ -69,7 +101,11 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
       setTestResult(null);
       setValidationResult(null);
     }
-  }, [connection, isOpen]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [connection, isOpen, canRevealCustomApiKey]);
 
   const isOAuth = connection?.authType === "oauth";
   const isAzure = connection?.provider === "azure";
@@ -144,7 +180,12 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         name: formData.name,
         priority: formData.priority,
       };
-      if (!isOAuth && formData.apiKey) {
+      const apiKeyChanged = !isOAuth && Boolean(formData.apiKey) && (
+        !canRevealCustomApiKey ||
+        initialCustomApiKey === null ||
+        formData.apiKey !== initialCustomApiKey
+      );
+      if (apiKeyChanged) {
         updates.apiKey = formData.apiKey;
         let isValid = validationResult === "success";
         if (!isValid) {
@@ -208,7 +249,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   if (!connection) return null;
 
   return (
-    <Modal isOpen={isOpen} title="Edit Connection" onClose={onClose}>
+    <Modal isOpen={isOpen} size={showStandardJson ? "lg" : "md"} title="Edit Connection" onClose={onClose}>
       <div className="flex flex-col gap-4">
         <Input
           label="Name"
@@ -234,11 +275,43 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
             <div className="flex gap-2">
               <Input
                 label="API Key"
-                type="password"
+                type={canRevealCustomApiKey ? (showApiKey ? "text" : "password") : "password"}
                 value={formData.apiKey}
                 onChange={(e) => setFormData({ ...formData, apiKey: e.target.value })}
                 placeholder="Enter new API key"
-                hint="Leave blank to keep the current API key."
+                hint={
+                  canRevealCustomApiKey && initialCustomApiKey
+                    ? "Leave unchanged or blank to keep the current API key."
+                    : "Leave blank to keep the current API key."
+                }
+                inputClassName={canRevealCustomApiKey ? "pr-16 font-mono" : undefined}
+                rightElement={canRevealCustomApiKey ? (
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowApiKey((prev) => !prev)}
+                      title={showApiKey ? "Hide API key" : "Show API key"}
+                      aria-label={showApiKey ? "Hide API key" : "Show API key"}
+                      className="rounded p-1 text-text-muted transition-colors hover:bg-black/5 hover:text-text-main dark:hover:bg-white/5"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">
+                        {showApiKey ? "visibility_off" : "visibility"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!formData.apiKey}
+                      onClick={() => formData.apiKey && copy(formData.apiKey, "edit-api-key")}
+                      title={copied === "edit-api-key" ? "Copied" : "Copy API key"}
+                      aria-label="Copy API key"
+                      className="rounded p-1 text-text-muted transition-colors hover:bg-black/5 hover:text-text-main disabled:opacity-40 disabled:cursor-not-allowed dark:hover:bg-white/5"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">
+                        {copied === "edit-api-key" ? "check" : "content_copy"}
+                      </span>
+                    </button>
+                  </div>
+                ) : null}
                 className="flex-1"
               />
               <div className="pt-6">
@@ -347,16 +420,34 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           />
         )}
 
-        {!isCompatible && !isAzure && !isCloudflareAi && (
-          <div className="flex items-center gap-3">
-            <Button onClick={handleTest} variant="secondary" disabled={testing}>
-              {testing ? "Testing..." : "Test Connection"}
-            </Button>
+        {((!isCompatible && !isAzure && !isCloudflareAi) || canViewStandardJson) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {!isCompatible && !isAzure && !isCloudflareAi && (
+              <Button onClick={handleTest} variant="secondary" disabled={testing}>
+                {testing ? "Testing..." : "Test Connection"}
+              </Button>
+            )}
+            {canViewStandardJson && (
+              <Button
+                type="button"
+                variant="secondary"
+                icon="data_object"
+                onClick={() => setShowStandardJson((prev) => !prev)}
+              >
+                {showStandardJson ? "Hide JSON" : "View JSON"}
+              </Button>
+            )}
             {testResult && (
               <Badge variant={testResult === "success" ? "success" : "error"}>
                 {testResult === "success" ? "Valid" : "Failed"}
               </Badge>
             )}
+          </div>
+        )}
+
+        {canViewStandardJson && showStandardJson && (
+          <div className="rounded-lg border border-border-subtle bg-sidebar/30 p-3">
+            <StandardJsonPanel connection={connection} maxHeightClass="max-h-60" />
           </div>
         )}
 
@@ -384,6 +475,7 @@ EditConnectionModal.propTypes = {
     id: PropTypes.string,
     name: PropTypes.string,
   })),
+  isLocalhost: PropTypes.bool,
   onSave: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
 };

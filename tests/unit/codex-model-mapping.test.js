@@ -8,7 +8,9 @@ import { mergeWithDefaults } from "../../src/lib/db/repos/settingsRepo.js";
 describe("Codex Model Mapping", () => {
   it("exports standard fixed models list", () => {
     expect(Array.isArray(CODEX_STANDARD_MODELS)).toBe(true);
-    expect(CODEX_STANDARD_MODELS.length).toBeGreaterThanOrEqual(10);
+    expect(CODEX_STANDARD_MODELS.length).toBeGreaterThanOrEqual(12);
+    expect(CODEX_STANDARD_MODELS.some((m) => m.id === "gpt-6.2-sol")).toBe(true);
+    expect(CODEX_STANDARD_MODELS.some((m) => m.id === "gpt-6.2-astra")).toBe(true);
     expect(CODEX_STANDARD_MODELS.some((m) => m.id === "gpt-6.1-sol")).toBe(true);
     expect(CODEX_STANDARD_MODELS.some((m) => m.id === "gpt-6-astra")).toBe(true);
     expect(CODEX_STANDARD_MODELS.some((m) => m.id === "gpt-5.6-luna")).toBe(true);
@@ -16,6 +18,8 @@ describe("Codex Model Mapping", () => {
 
   describe("applyCodexModelMapping", () => {
     const mapping = {
+      "gpt-6.2-sol": "agr/gpt-6.2-sol",
+      "gpt-6.2-astra": "agr/gpt-6.2-astra",
       "gpt-6.1-sol": "gemini-3.8-flash",
       "gpt-6-astra": "agr/gpt-5.6-sol",
       "gpt-5.6-luna": "deepseek-chat",
@@ -34,6 +38,8 @@ describe("Codex Model Mapping", () => {
     });
 
     it("maps exact standard model ID", () => {
+      expect(applyCodexModelMapping("gpt-6.2-sol", mapping)).toBe("agr/gpt-6.2-sol");
+      expect(applyCodexModelMapping("gpt-6.2-astra", mapping)).toBe("agr/gpt-6.2-astra");
       expect(applyCodexModelMapping("gpt-6.1-sol", mapping)).toBe("gemini-3.8-flash");
       expect(applyCodexModelMapping("gpt-6-astra", mapping)).toBe("agr/gpt-5.6-sol");
       expect(applyCodexModelMapping("gpt-5.6-luna", mapping)).toBe("deepseek-chat");
@@ -41,12 +47,16 @@ describe("Codex Model Mapping", () => {
     });
 
     it("maps model with provider prefix (cx/ or codex/)", () => {
+      expect(applyCodexModelMapping("cx/gpt-6.2-sol", mapping)).toBe("agr/gpt-6.2-sol");
+      expect(applyCodexModelMapping("codex/gpt-6.2-astra", mapping)).toBe("agr/gpt-6.2-astra");
       expect(applyCodexModelMapping("cx/gpt-6.1-sol", mapping)).toBe("gemini-3.8-flash");
       expect(applyCodexModelMapping("codex/gpt-6.1-sol", mapping)).toBe("gemini-3.8-flash");
       expect(applyCodexModelMapping("cx/gpt-6-astra", mapping)).toBe("agr/gpt-5.6-sol");
     });
 
     it("maps model with context marker suffix ([1m])", () => {
+      expect(applyCodexModelMapping("gpt-6.2-sol[1m]", mapping)).toBe("agr/gpt-6.2-sol");
+      expect(applyCodexModelMapping("cx/gpt-6.2-astra[1m]", mapping)).toBe("agr/gpt-6.2-astra");
       expect(applyCodexModelMapping("gpt-6.1-sol[1m]", mapping)).toBe("gemini-3.8-flash");
       expect(applyCodexModelMapping("cx/gpt-6.1-sol[1m]", mapping)).toBe("gemini-3.8-flash");
       expect(applyCodexModelMapping("codex/gpt-6-astra[1m]", mapping)).toBe("agr/gpt-5.6-sol");

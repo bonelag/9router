@@ -310,3 +310,16 @@
 - Targeted Vitest passed: 19/19 files (301/301 tests) covering resolved routes/handlers, overrides, recovery, retries, and client adaptation; plus 23/23 additional upstream feature unit files (221/221 tests) and `node --test tests/unit/nvidia-params.test.js` (9/9 passed).
 - Full `tests/unit` suite (`451` files): 415 passed, 4 skipped, 32 failed — failures were pre-existing Windows SQLite `EBUSY` cleanup hooks, `tests/__baseline__/known-fails.txt` entries, fork-intentional `mimo-free` `noAuth=false`, `chatCore` refactor regex count in `opencode-go-session.test.js`, `bypassNextjsFetch` mock mismatch in `nous-provider-routes.test.js`, and the two `v1-models-client-adaptation.test.js` cases subsequently fixed and verified passing.
 - `npm --prefix cli run build` succeeded cleanly at `0.5.123` (`Next.js 16.4.6`), generating standalone output and minified MITM server bundle under `cli/app` (non-fatal `better-sqlite3` native fallback to `node:sqlite` and missing Windows `du`).
+
+## 2026-11-26: Add GPT 6.2 Sol and Astra to Codex Model Mapping presets
+
+- Added `gpt-6.2-sol` (`GPT 6.2 Sol`) and `gpt-6.2-astra` (`GPT 6.2 Astra`) to `CODEX_STANDARD_MODELS` in `src/lib/codexModelMapping.js`, surfacing both IDs in the `CodexToolCard` Model Mapping preset dropdown (provider registry `open-sse/providers/registry/codex.js` already registered both models from the `0.5.123` merge).
+- Updated `tests/unit/codex-model-mapping.test.js` to cover `gpt-6.2-sol` and `gpt-6.2-astra` in `CODEX_STANDARD_MODELS` and `applyCodexModelMapping`.
+- Verification: `npx eslint` passed with 0 findings on both files; Vitest passed 32/32 tests across `tests/unit/codex-model-mapping.test.js` (9/9) and `tests/unit/codex-registry-model-routing.test.js` (23/23); `git diff --check` passed.
+
+## 2026-11-27: Per-model Custom System Prompt override
+
+- Extended `modelOverridesRepo` (`src/lib/db/repos/modelOverridesRepo.js`) and `POST /api/models/overrides` (`src/app/api/models/overrides/route.js`) with `customPromptEnabled` (boolean) and `customPrompt` (string). Toggling off preserves non-empty draft text while keeping injection inactive; clearing text or resetting removes it.
+- Added a **Custom System Prompt** toggle and conditional textarea to `EditModelModal` (`src/app/(dashboard)/dashboard/providers/[id]/EditModelModal.js`), wired through the existing per-model override save/reset flow.
+- Updated `open-sse/handlers/chatCore.js` to inject `modelOverride.customPrompt` via `injectCustomPrompt(translatedBody, finalFormat, ...)` only when `modelOverride.customPromptEnabled === true` and text is non-empty, cloning prompt containers via `clonePromptTargets` first so combo fallbacks never leak a member's prompt into subsequent candidates.
+- Added unit tests in `tests/unit/model-overrides.test.js` and `tests/unit/model-overrides-routing.test.js` covering repo persistence, route validation, Claude `system` injection/creation, OpenAI injection, toggle-off suppression, and shared-body isolation.

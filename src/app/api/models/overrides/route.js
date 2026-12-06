@@ -46,6 +46,21 @@ function validatePatch(body) {
         .filter(Boolean);
     }
   }
+  if (Object.hasOwn(body, "customPromptEnabled")) {
+    if (body.customPromptEnabled !== null && typeof body.customPromptEnabled !== "boolean") {
+      return { error: "customPromptEnabled must be a boolean" };
+    }
+    patch.customPromptEnabled = body.customPromptEnabled === true ? true : null;
+  }
+  if (Object.hasOwn(body, "customPrompt")) {
+    if (body.customPrompt === null || body.customPrompt === "") {
+      patch.customPrompt = null;
+    } else if (typeof body.customPrompt !== "string") {
+      return { error: "customPrompt must be a string" };
+    } else {
+      patch.customPrompt = body.customPrompt.trim() ? body.customPrompt : null;
+    }
+  }
   return { patch };
 }
 
@@ -66,7 +81,7 @@ export async function GET(request) {
 }
 
 // POST /api/models/overrides
-// body: { providerId, modelId, contextWindow?, effort?, accountIds? }
+// body: { providerId, modelId, contextWindow?, effort?, accountIds?, customPromptEnabled?, customPrompt? }
 // A null/empty field clears that override. Sending all fields clears the entry.
 export async function POST(request) {
   try {

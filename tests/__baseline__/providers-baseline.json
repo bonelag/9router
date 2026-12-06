@@ -29,7 +29,7 @@
     ],
     "format": "antigravity",
     "headers": {
-      "User-Agent": "antigravity/hub/2.33.0 darwin/arm64"
+      "User-Agent": "antigravity/hub/2.36.0 (os_type=windows; arch=amd64; aidev_client; cl=1031268331)"
     },
     "retry": {
       "429": {

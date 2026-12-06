@@ -6,6 +6,7 @@ import {
   deleteProviderConnection,
 } from "@/models";
 import { toProviderConnectionResponse, usesAwsCredentialForm } from "@/lib/providerConnectionResponse";
+import { isLocalhostDashboardRequest } from "@/lib/auth/localRequest";
 
 function normalizeProxyConfig(body = {}) {
   const hasAnyProxyField =
@@ -64,13 +65,17 @@ function shouldMergeProviderSpecificData(existing, incoming, hasLegacyProxy, has
 export async function GET(request, { params }) {
   try {
     const { id } = await params;
+    const isLocalhost = isLocalhostDashboardRequest(request);
     const connection = await getProviderConnectionById(id);
 
     if (!connection) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ connection: toProviderConnectionResponse(connection) });
+    return NextResponse.json(
+      { connection: toProviderConnectionResponse(connection, { includeCustomApiKey: isLocalhost }), isLocalhost },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (error) {
     console.log("Error fetching connection:", error);
     return NextResponse.json({ error: "Failed to fetch connection" }, { status: 500 });
@@ -160,8 +165,12 @@ export async function PUT(request, { params }) {
     }
 
     const updated = await updateProviderConnection(id, updateData);
+    const isLocalhost = isLocalhostDashboardRequest(request);
 
-    return NextResponse.json({ connection: toProviderConnectionResponse(updated) });
+    return NextResponse.json(
+      { connection: toProviderConnectionResponse(updated, { includeCustomApiKey: isLocalhost }), isLocalhost },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (error) {
     console.log("Error updating connection:", error);
     return NextResponse.json({ error: "Failed to update connection" }, { status: 500 });

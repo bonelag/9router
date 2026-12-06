@@ -14,7 +14,8 @@ import {
   isNousApiKeyAccepted,
 } from "open-sse/services/nous.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
-import { customHeadersFrom, customProviderFetch } from "open-sse/utils/customHeaders.js";
+import { customHeadersFrom, customProviderFetch, isClaudeCodeCustomHeaders, resolveAnthropicCompatibleMessagesUrl } from "open-sse/utils/customHeaders.js";
+import { CLAUDE_SYSTEM_PROMPT } from "open-sse/config/appConstants.js";
 
 // Probe a webSearch/webFetch provider using its searchConfig/fetchConfig.
 // Returns true if API key is accepted (status !== 401 && !== 403).
@@ -168,13 +169,10 @@ export async function POST(request) {
           return NextResponse.json({ error: "Anthropic Compatible node not found" }, { status: 404 });
         }
 
-        let normalizedBase = node.baseUrl?.trim().replace(/\/$/, "") || "";
-        if (normalizedBase.endsWith("/messages")) {
-          normalizedBase = normalizedBase.slice(0, -9); // remove /messages
-        }
-
-        const messagesUrl = `${normalizedBase}/v1/messages`;
+        const messagesUrl = resolveAnthropicCompatibleMessagesUrl(node.baseUrl);
         const model = node.defaultModel || "claude-3-haiku-20240307";
+        const nodeHeaderConfig = customHeadersFrom(node);
+        const isClaudeCode = isClaudeCodeCustomHeaders(nodeHeaderConfig);
 
         const res = await customProviderFetch(messagesUrl, {
           method: "POST",
@@ -183,11 +181,13 @@ export async function POST(request) {
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
             "Authorization": `Bearer ${apiKey}`,
+            ...(isClaudeCode ? { "x-app": "cli", "anthropic-beta": "claude-code-20250219" } : {}),
           },
-          providerSpecificData: customHeadersFrom(node),
+          providerSpecificData: nodeHeaderConfig,
           body: JSON.stringify({
             model,
             max_tokens: 1,
+            ...(isClaudeCode ? { system: [{ type: "text", text: CLAUDE_SYSTEM_PROMPT }] } : {}),
             messages: [{ role: "user", content: "test" }],
           }),
         });

@@ -1,4 +1,4 @@
-import { ANTIGRAVITY_CONFIG, getOAuthClientMetadata } from "../constants/oauth.js";
+import { ANTIGRAVITY_CONFIG, getAntigravityOAuthClientMetadata } from "../constants/oauth.js";
 
 const antigravity = {
   config: ANTIGRAVITY_CONFIG,
@@ -45,7 +45,7 @@ const antigravity = {
       "User-Agent": ANTIGRAVITY_CONFIG.loadCodeAssistUserAgent,
       "x-request-source": "local",
     };
-    const metadata = getOAuthClientMetadata();
+    const metadata = getAntigravityOAuthClientMetadata();
 
     // Fetch user info
     const userInfoRes = await fetch(`${ANTIGRAVITY_CONFIG.userInfoUrl}?alt=json`, {

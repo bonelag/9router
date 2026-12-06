@@ -10,6 +10,7 @@ import { APIKEY_PROVIDERS } from "@/shared/constants/config";
 import { AI_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers";
 import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/providerNormalization";
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
+import { isLocalhostDashboardRequest } from "@/lib/auth/localRequest";
 
 export const dynamic = "force-dynamic";
 
@@ -48,8 +49,9 @@ async function normalizeProxyPoolId(proxyPoolId) {
 }
 
 // GET /api/providers - List all connections
-export async function GET() {
+export async function GET(request) {
   try {
+    const isLocalhost = isLocalhostDashboardRequest(request);
     const connections = await getProviderConnections();
 
     // Build nodeNameMap for compatible providers (id → name)
@@ -61,19 +63,22 @@ export async function GET() {
       }
     } catch { }
 
-    // Hide sensitive fields, enrich name for compatible providers
+    // Hide sensitive fields unless custom provider API key is requested from localhost
     const safeConnections = connections.map(c => {
       const isCompatible = isOpenAICompatibleProvider(c.provider) || isAnthropicCompatibleProvider(c.provider);
       const name = isCompatible
         ? (c.name || nodeNameMap[c.provider] || c.providerSpecificData?.nodeName || c.provider)
         : c.name;
       return {
-        ...toProviderConnectionResponse(c),
+        ...toProviderConnectionResponse(c, { includeCustomApiKey: isLocalhost }),
         name,
       };
     });
 
-    return NextResponse.json({ connections: safeConnections });
+    return NextResponse.json(
+      { connections: safeConnections, isLocalhost },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (error) {
     console.log("Error fetching providers:", error);
     return NextResponse.json({ error: "Failed to fetch providers" }, { status: 500 });
@@ -196,9 +201,10 @@ export async function POST(request) {
       allowOverwrite: body.id ? true : (body.allowOverwrite === true || body.overwrite === true),
     });
 
+    const isLocalhost = isLocalhostDashboardRequest(request);
     return NextResponse.json(
-      { connection: toProviderConnectionResponse(newConnection) },
-      { status: 201 },
+      { connection: toProviderConnectionResponse(newConnection, { includeCustomApiKey: isLocalhost }), isLocalhost },
+      { status: 201, headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
     if (error?.code === "PROVIDER_NAME_CONFLICT") {

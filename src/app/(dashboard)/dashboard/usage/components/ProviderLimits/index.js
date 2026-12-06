@@ -40,7 +40,8 @@ import {
   QUOTA_SORT_OPTIONS,
 } from "./utils";
 import Card from "@/shared/components/Card";
-import { ConfirmModal, EditConnectionModal } from "@/shared/components";
+import { ConfirmModal, EditConnectionModal, ConnectionJsonModal } from "@/shared/components";
+import { isCustomProviderId } from "@/shared/constants/providers";
 import AutoPingScheduleModal from "@/app/(dashboard)/dashboard/providers/[id]/AutoPingScheduleModal";
 import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
 import { USAGE_SUPPORTED_PROVIDERS, AI_PROVIDERS } from "@/shared/constants/providers";
@@ -177,6 +178,8 @@ export default function ProviderLimits() {
   const [resetCreditsState, setResetCreditsState] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedConnection, setSelectedConnection] = useState(null);
+  const [jsonModalConnection, setJsonModalConnection] = useState(null);
+  const [isLocalhost, setIsLocalhost] = useState(false);
   const [proxyPools, setProxyPools] = useState([]);
   // Initialize providerFilter from URL ?provider= param so the page
   // can be bookmarked / deep-linked to a specific provider (#4217).
@@ -250,6 +253,7 @@ export default function ProviderLimits() {
         const nextTotals = getSafeTotals(data.totals, connectionList.length);
 
         setConnections(connectionList);
+        setIsLocalhost(data.isLocalhost === true);
         setProviderOptions(getProviderOptions(data.providerOptions));
         setPagination(nextPagination);
         setTotals(nextTotals);
@@ -1303,6 +1307,21 @@ export default function ProviderLimits() {
                         </span>
                       </button>
                     </Tooltip>
+                    {isLocalhost && !isCustomProviderId(conn.provider) && (
+                      <Tooltip text="View standard JSON">
+                        <button
+                          type="button"
+                          onClick={() => setJsonModalConnection(conn)}
+                          disabled={rowBusy}
+                          aria-label="View standard JSON"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary transition-colors disabled:opacity-50"
+                        >
+                          <span className="material-symbols-outlined text-[18px]">
+                            data_object
+                          </span>
+                        </button>
+                      </Tooltip>
+                    )}
                     <Tooltip text="Edit connection">
                       <button
                         type="button"
@@ -1675,11 +1694,17 @@ export default function ProviderLimits() {
         isOpen={showEditModal}
         connection={selectedConnection}
         proxyPools={proxyPools}
+        isLocalhost={isLocalhost}
         onSave={handleUpdateConnection}
         onClose={() => {
           setShowEditModal(false);
           setSelectedConnection(null);
         }}
+      />
+      <ConnectionJsonModal
+        isOpen={!!jsonModalConnection}
+        connection={jsonModalConnection}
+        onClose={() => setJsonModalConnection(null)}
       />
 
       {scheduleConnection && (
