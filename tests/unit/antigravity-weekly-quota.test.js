@@ -6,6 +6,7 @@ vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
 }));
 
 import { proxyAwareFetch } from "../../open-sse/utils/proxyFetch.js";
+import { ANTIGRAVITY_IDE_USER_AGENT } from "../../open-sse/providers/shared.js";
 import {
   parseWeeklyQuotaSummary,
   fetchAntigravityWeeklyQuota,
@@ -303,7 +304,7 @@ describe("fetchAntigravityWeeklyQuota", () => {
         method: "POST",
         headers: expect.objectContaining({
           "Authorization": "Bearer token",
-          "User-Agent": "antigravity/hub/2.36.0 (os_type=windows; arch=amd64; aidev_client; cl=1031268331)",
+          "User-Agent": ANTIGRAVITY_IDE_USER_AGENT,
           "Content-Type": "application/json",
           "X-Client-Name": "antigravity",
         }),

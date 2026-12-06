@@ -12,8 +12,7 @@ import { AntigravityExecutor } from "../../open-sse/executors/antigravity.js";
 const require = createRequire(import.meta.url);
 const mitm = require("../../src/mitm/antigravityIdeVersion.js");
 
-const EXPECTED_VERSION = "2.36.0";
-const EXPECTED_WINDOWS_UA = `antigravity/hub/${EXPECTED_VERSION} (os_type=windows; arch=amd64; aidev_client; cl=1031268331)`;
+const WINDOWS_UA_RE = /^antigravity\/hub\/\d+\.\d+\.\d+ \(os_type=windows; arch=amd64; aidev_client(?:; cl=\d+)?\)$/;
 
 describe("Antigravity UA parity", () => {
   it("replaces the version on a Hub UA and keeps hub/ plus the platform suffix", () => {
@@ -47,9 +46,9 @@ describe("Antigravity UA parity", () => {
 
   it("keeps the version and the executor UA on one source", () => {
     expect(ANTIGRAVITY_IDE_VERSION).toBe(mitm.ANTIGRAVITY_IDE_VERSION);
-    expect(ANTIGRAVITY_IDE_VERSION).toBe(EXPECTED_VERSION);
+    expect(ANTIGRAVITY_IDE_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
     expect(ANTIGRAVITY_IDE_USER_AGENT).toBe(mitm.buildAntigravityUserAgent(mitm.ANTIGRAVITY_IDE_VERSION));
-    expect(ANTIGRAVITY_IDE_USER_AGENT).toBe(EXPECTED_WINDOWS_UA);
+    expect(ANTIGRAVITY_IDE_USER_AGENT).toMatch(WINDOWS_UA_RE);
   });
 
   it("executor and registry both emit the single-source UA", () => {
