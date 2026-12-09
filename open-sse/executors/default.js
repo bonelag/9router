@@ -1,7 +1,7 @@
 import { BaseExecutor } from "./base.js";
 import { createHash, randomUUID } from "node:crypto";
 import { PROVIDERS, PROVIDER_OAUTH } from "../config/providers.js";
-import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, mergeAnthropicBeta } from "../providers/shared.js";
+import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, selectAnthropicBeta, mergeAnthropicBeta } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { OAUTH_ENDPOINTS, buildKimiHeaders, NOUS_ATTRIBUTION, CLAUDE_SYSTEM_PROMPT } from "../config/appConstants.js";
 import { buildClineHeaders } from "../shared/clineAuth.js";
@@ -12,6 +12,23 @@ import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { extractClaudeSessionIdFromUserId, finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase, needsClaudeIdentity, ensureClaudeAccountIdentity } from "../utils/claudeCloaking.js";
 import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
+import { claudeTlsFetch, isClaudeTlsReady, isClaudeTlsCertError, disableClaudeTls } from "../services/claudeTlsClient.js";
+
+// wreq-js drives the proxy tunnel itself, so proxyAwareFetch hands it the resolved proxy URL.
+// A cert failure (TLS-inspecting proxy/antivirus) replays once on the native path, which owns the insecure fallback.
+const CLAUDE_TLS_DIRECT_FETCH = Object.assign(
+  async (url, options, proxyUrl) => {
+    try {
+      return await claudeTlsFetch(url, options, proxyUrl);
+    } catch (error) {
+      if (!isClaudeTlsCertError(error)) throw error;
+      disableClaudeTls(error.message);
+      const { directFetch, proxyUrl: _proxyUrl, ...nativeOptions } = options;
+      return proxyAwareFetch(url, nativeOptions, proxyUrl ? { enabled: true, url: proxyUrl } : null);
+    }
+  },
+  { proxyCapable: true }
+);
 
 // Auth header descriptors — derived from registry transport.auth, fallback to hardcoded defaults.
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
@@ -104,12 +121,22 @@ export class DefaultExecutor extends BaseExecutor {
     if (needsClaudeIdentity(this.provider, this.config.format, args.credentials)) {
       await ensureClaudeAccountIdentity(args.credentials, args.proxyOptions, args.log);
     }
+    if (!args.directFetch && this.usesClaudeCodeWire(args)) {
+      args = { ...args, directFetch: CLAUDE_TLS_DIRECT_FETCH };
+    }
     const result = await super.execute(args);
     if (this.config.format !== "gemini" || !result?.response?.ok) return result;
     if (!wantsGeminiLongDecode(this.provider, args.model, result.transformedBody?.generationConfig)) return result;
     const nextHop = async (continuationToken) =>
       (await super.execute({ ...args, body: { ...args.body, continuationToken } })).response;
     return withGeminiLongDecode(result, { stream: args.stream, nextHop, signal: args.signal, log: args.log });
+  }
+
+  // Claude OAuth to first-party Anthropic rides the Claude Code TLS/header wire once wreq-js is loaded.
+  usesClaudeCodeWire({ model, stream, credentials }) {
+    if (this.provider !== "claude") return false;
+    if (!isOfficialAnthropicBase(this.buildUrl(model, stream, 0, credentials))) return false;
+    return isClaudeTlsReady();
   }
 
   transformRequest(model, body, stream, credentials) {
