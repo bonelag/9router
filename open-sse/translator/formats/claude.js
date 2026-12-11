@@ -566,10 +566,10 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
   const preserveClaudeCodeIdentity = options?.preserveClaudeCodeIdentity === true;
   const stripThirdPartyAnthropic = thirdPartyAnthropic && !preserveClaudeCodeIdentity;
 
-  // quirk: MiniMax's Claude-compatible endpoint rejects Anthropic's output_config (400 invalid params)
+  // Older MiniMax models reject output_config, while M4 accepts output_config.effort.
   // Also drop for anthropic-compatible resellers: output_config.effort is an Anthropic
   // first-party beta that agent_router-style gateways map to content-blocked.
-  if (PROVIDERS[provider]?.quirks?.dropOutputConfig || stripThirdPartyAnthropic) {
+  if ((PROVIDERS[provider]?.quirks?.dropOutputConfig && body.model !== "MiniMax-M4") || stripThirdPartyAnthropic) {
     delete body.output_config;
   }
 

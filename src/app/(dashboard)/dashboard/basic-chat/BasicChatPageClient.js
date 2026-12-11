@@ -1184,66 +1184,69 @@ export default function BasicChatPageClient() {
   };
 
   return (
-    <div className="relative flex-1 flex flex-col h-full min-h-0 min-w-0 bg-[#212121] text-white overflow-hidden">
+    <div className="relative flex-1 flex flex-col h-full min-h-0 min-w-0 bg-bg text-text-main overflow-hidden">
       <style dangerouslySetInnerHTML={{ __html: `
         .chat-markdown { word-break: break-word; }
         .chat-markdown p { margin-bottom: 0.75em; }
         .chat-markdown p:last-child { margin-bottom: 0; }
-        .chat-markdown pre { background: #1a1a1a; padding: 1rem; border-radius: 0.75rem; overflow-x: auto; margin-top: 0.5em; margin-bottom: 0.75em; border: 1px solid rgba(255,255,255,0.1); }
+        .chat-markdown pre { background: color-mix(in srgb, currentColor 6%, transparent); padding: 1rem; border-radius: 0.75rem; overflow-x: auto; margin-top: 0.5em; margin-bottom: 0.75em; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
         .chat-markdown code { font-family: ui-monospace, monospace; font-size: 0.875em; }
-        .chat-markdown pre code { background: transparent; padding: 0; color: #e5e5e5; }
-        .chat-markdown :not(pre) > code { background: rgba(255,255,255,0.1); padding: 0.15rem 0.3rem; border-radius: 0.3rem; }
+        .chat-markdown pre code { background: transparent; padding: 0; color: inherit; }
+        .chat-markdown :not(pre) > code { background: color-mix(in srgb, currentColor 10%, transparent); padding: 0.15rem 0.3rem; border-radius: 0.3rem; }
         .chat-markdown ul { list-style-type: disc; padding-left: 1.5em; margin-bottom: 0.75em; }
         .chat-markdown ol { list-style-type: decimal; padding-left: 1.5em; margin-bottom: 0.75em; }
         .chat-markdown li { margin-bottom: 0.25em; }
-        .chat-markdown a { color: #60a5fa; text-decoration: underline; text-underline-offset: 2px; }
+        .chat-markdown a { color: #3b82f6; text-decoration: underline; text-underline-offset: 2px; }
         .chat-markdown h1, .chat-markdown h2, .chat-markdown h3, .chat-markdown h4 { font-weight: 600; margin-top: 1.5em; margin-bottom: 0.5em; line-height: 1.3; }
         .chat-markdown h1 { font-size: 1.5em; }
         .chat-markdown h2 { font-size: 1.3em; }
         .chat-markdown h3 { font-size: 1.1em; }
-        .chat-markdown blockquote { border-left: 3px solid rgba(255,255,255,0.2); padding-left: 1em; color: rgba(255,255,255,0.7); margin-bottom: 0.75em; }
+        .chat-markdown blockquote { border-left: 3px solid color-mix(in srgb, currentColor 20%, transparent); padding-left: 1em; opacity: 0.75; margin-bottom: 0.75em; }
       `}} />
-      <div className="relative flex flex-1 h-full min-h-0 w-full flex-col">
-        <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 lg:px-8">
+      <div className="relative mx-auto flex flex-1 h-full min-h-0 w-full max-w-4xl flex-col">
+        <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 lg:px-6">
           <div ref={modelMenuRef} className="relative">
             <button
               type="button"
+              aria-expanded={modelMenuOpen}
+              aria-haspopup="menu"
+              aria-controls="chat-model-menu"
               onClick={() => setModelMenuOpen((value) => {
                 if (value) setModelSearch("");
                 return !value;
               })}
-              className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-left transition hover:bg-white/8"
+              className="flex items-center gap-3 rounded-2xl border border-border bg-surface-2 px-4 py-3 text-left transition hover:bg-surface-3"
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-white">{modelLabel}</span>
-                  <span className="material-symbols-outlined text-[18px] text-white/70">expand_more</span>
+                  <span className="text-sm font-semibold text-text-main">{modelLabel}</span>
+                  <span className="material-symbols-outlined text-[18px] text-text-muted">expand_more</span>
                 </div>
-                <p className="truncate text-xs text-white/55">{modelSubLabel}</p>
+                <p className="truncate text-xs text-text-muted">{modelSubLabel}</p>
               </div>
             </button>
 
             {modelMenuOpen ? (
-              <div className="absolute left-0 top-[calc(100%+10px)] z-30 w-[min(560px,calc(100vw-2rem))] overflow-hidden rounded-[20px] border border-white/10 bg-[#262626] shadow-2xl shadow-black/50">
-                <div className="border-b border-white/10 px-4 py-3">
-                  <p className="text-xs uppercase tracking-[0.22em] text-white/45">Models</p>
-                  <p className="text-sm text-white/75">Only from connected providers</p>
+              <div id="chat-model-menu" role="menu" className="absolute left-0 top-[calc(100%+10px)] z-30 w-[min(560px,calc(100vw-2rem))] overflow-hidden rounded-[20px] border border-border bg-surface shadow-[var(--lg-shadow)]">
+                <div className="border-b border-border px-4 py-3">
+                  <p className="text-xs uppercase tracking-[0.22em] text-text-muted">Models</p>
+                  <p className="text-sm text-text-muted">Only from connected providers</p>
                 </div>
-                <div className="border-b border-white/10 p-3">
-                  <div className="flex items-center gap-2 rounded-[14px] border border-white/10 bg-black/30 px-3 py-2 focus-within:border-white/25">
-                    <span className="material-symbols-outlined text-[18px] text-white/40">search</span>
+                <div className="border-b border-border p-3">
+                  <div className="flex items-center gap-2 rounded-[14px] border border-border bg-surface-2 px-3 py-2 focus-within:border-primary/40">
+                    <span className="material-symbols-outlined text-[18px] text-text-muted">search</span>
                     <input
                       autoFocus
                       value={modelSearch}
                       onChange={(event) => setModelSearch(event.target.value)}
                       placeholder="Search model or provider…"
-                      className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35"
+                      className="w-full bg-transparent text-sm text-text-main outline-none placeholder:text-text-muted"
                     />
                     {modelSearch ? (
                       <button
                         type="button"
                         onClick={() => setModelSearch("")}
-                        className="text-white/40 hover:text-white"
+                        className="text-text-muted hover:text-text-main"
                         aria-label="Clear search"
                       >
                         <span className="material-symbols-outlined text-[18px]">close</span>
@@ -1253,13 +1256,13 @@ export default function BasicChatPageClient() {
                 </div>
                 <div className="max-h-[60vh] overflow-y-auto p-2 custom-scrollbar">
                   {filteredProviderGroups.length === 0 ? (
-                    <div className="rounded-[16px] border border-dashed border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-white/50">
+                    <div className="rounded-[16px] border border-dashed border-border bg-surface-2 px-4 py-6 text-center text-sm text-text-muted">
                       No models match “{modelSearch}”.
                     </div>
                   ) : filteredProviderGroups.map((group) => (
-                    <div key={group.providerId} className="mb-2 rounded-[16px] border border-white/10 bg-black/20 p-2">
+                    <div key={group.providerId} className="mb-2 rounded-[16px] border border-border bg-surface-2 p-2">
                       <div className="flex items-center justify-between px-2 py-2">
-                        <p className="text-sm font-semibold text-white">{group.providerName}</p>
+                        <p className="text-sm font-semibold text-text-main">{group.providerName}</p>
                         <Badge size="sm" variant="default">{group.models.length}</Badge>
                       </div>
                       <div className="grid gap-2 sm:grid-cols-2">
@@ -1270,12 +1273,12 @@ export default function BasicChatPageClient() {
                               key={model.id}
                               type="button"
                               onClick={() => handleSelectModel(model.id)}
-                              className={`rounded-[14px] border px-3 py-3 text-left transition ${isActive ? "border-blue-400/40 bg-blue-500/15" : "border-white/10 bg-white/5 hover:bg-white/8"}`}
+                              className={`rounded-[14px] border px-3 py-3 text-left transition ${isActive ? "border-primary/40 bg-primary/10" : "border-border bg-surface-2 hover:bg-surface-2"}`}
                             >
                               <div className="flex items-start justify-between gap-3">
                                 <div className="min-w-0">
-                                  <p className="truncate text-sm font-medium text-white">{model.name}</p>
-                                  <p className="truncate text-[11px] text-white/45">
+                                  <p className="truncate text-sm font-medium text-text-main">{model.name}</p>
+                                  <p className="truncate text-[11px] text-text-muted">
                                     {model.displayModel || model.requestModel}
                                   </p>
                                 </div>
@@ -1295,8 +1298,11 @@ export default function BasicChatPageClient() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              aria-expanded={historyOpen}
+              aria-haspopup="dialog"
+              aria-controls="chat-history-menu"
               onClick={() => setHistoryOpen((value) => !value)}
-              className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/80 transition hover:bg-white/8"
+              className="rounded-2xl border border-border bg-surface-2 px-4 py-3 text-sm text-text-main transition hover:bg-surface-3"
             >
               History
             </button>
@@ -1307,13 +1313,13 @@ export default function BasicChatPageClient() {
         </div>
 
         {historyOpen ? (
-          <div ref={historyMenuRef} className="absolute right-4 top-[72px] z-20 w-[min(360px,calc(100vw-2rem))] rounded-[20px] border border-white/10 bg-[#262626] p-2 shadow-2xl shadow-black/50 lg:right-8">
+          <div id="chat-history-menu" ref={historyMenuRef} role="dialog" aria-label="Recent chats" className="absolute right-4 top-[72px] z-20 w-[min(360px,calc(100vw-2rem))] rounded-[20px] border border-border bg-surface p-2 shadow-[var(--lg-shadow)] lg:right-6">
             <div className="px-3 py-2">
-              <p className="text-xs uppercase tracking-[0.22em] text-white/45">Recent chats</p>
+              <p className="text-xs uppercase tracking-[0.22em] text-text-muted">Recent chats</p>
             </div>
             <div className="max-h-[48vh] space-y-2 overflow-y-auto p-1 custom-scrollbar">
               {sessionItems.length === 0 ? (
-                <div className="rounded-[16px] border border-dashed border-white/10 bg-white/5 p-4 text-sm text-white/55">
+                <div className="rounded-[16px] border border-dashed border-border bg-surface-2 p-4 text-sm text-text-muted">
                   No conversations yet.
                 </div>
               ) : sessionItems.map((session) => {
@@ -1322,7 +1328,7 @@ export default function BasicChatPageClient() {
                 return (
                   <div
                     key={session.id}
-                    className={`group flex items-center gap-2 rounded-[16px] border px-2 transition ${isActive ? "border-blue-400/40 bg-blue-500/15" : "border-white/10 bg-white/5 hover:bg-white/8"}`}
+                    className={`group flex items-center gap-2 rounded-[16px] border px-2 transition ${isActive ? "border-primary/40 bg-primary/10" : "border-border bg-surface-2 hover:bg-surface-3"}`}
                   >
                     <button
                       type="button"
@@ -1331,16 +1337,16 @@ export default function BasicChatPageClient() {
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-white">{session.title}</p>
-                          <p className="mt-1 truncate text-xs text-white/50">{textValue(latestMessage?.content) || "Empty chat"}</p>
+                          <p className="truncate text-sm font-medium text-text-main">{session.title}</p>
+                          <p className="mt-1 truncate text-xs text-text-muted">{textValue(latestMessage?.content) || "Empty chat"}</p>
                         </div>
-                        <span className="text-[10px] text-white/40 shrink-0">{formatRelativeTime(session.updatedAt)}</span>
+                        <span className="text-[10px] text-text-muted shrink-0">{formatRelativeTime(session.updatedAt)}</span>
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteSession(session.id)}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-full text-white/40 opacity-0 transition hover:bg-white/10 hover:text-rose-300 group-hover:opacity-100"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-full text-text-muted opacity-0 transition hover:bg-surface-3 hover:text-rose-500 group-hover:opacity-100"
                       aria-label="Delete conversation"
                     >
                       <span className="material-symbols-outlined text-[18px]">delete</span>
@@ -1366,12 +1372,12 @@ export default function BasicChatPageClient() {
             {currentMessages.length === 0 ? (
               <div className="flex min-h-[50vh] items-center justify-center px-4 text-center">
                 <div className="max-w-xl space-y-4">
-                  <div className="mx-auto flex size-16 items-center justify-center rounded-[20px] border border-white/10 bg-white/5 text-white/80">
+                  <div className="mx-auto flex size-16 items-center justify-center rounded-[20px] border border-border bg-surface-2 text-text-main">
                     <span className="material-symbols-outlined text-[30px]">chat</span>
                   </div>
                   <div className="space-y-2">
-                    <h2 className="text-2xl font-semibold text-white">Start a conversation</h2>
-                    <p className="text-sm leading-6 text-white/60">
+                    <h2 className="text-2xl font-semibold text-text-main">Start a conversation</h2>
+                    <p className="text-sm leading-6 text-text-main/60">
                       Simple chat interface to interact with any AI model from connected providers. Select a model and start chatting!
                     </p>
                   </div>
@@ -1397,7 +1403,7 @@ export default function BasicChatPageClient() {
 
                 return (
                   <div key={message.id} className={`flex w-full ${isUser ? "justify-end" : "justify-start"} mb-6`}>
-                    <div className={`max-w-[min(92%,60rem)] ${isUser ? "rounded-3xl bg-[#2f2f2f] px-5 py-3.5 text-white" : "text-white/90"}`}>
+                    <div className={`max-w-[min(88%,42rem)] ${isUser ? "rounded-3xl bg-surface-2 px-5 py-3.5 text-text-main" : "text-text-main"}`}>
                       <div className="mb-1 flex items-center justify-between gap-3">
                         <span className="text-xs font-semibold">{isUser ? "You" : activeModel?.name || "Assistant"}</span>
                       </div>
@@ -1409,9 +1415,9 @@ export default function BasicChatPageClient() {
                               key={attachment.id}
                               type="button"
                               onClick={() => setPreviewImage(attachment.dataUrl)}
-                              className="overflow-hidden rounded-[18px] border border-white/10 bg-black/20 transition hover:border-white/25"
+                              className="overflow-hidden rounded-[18px] border border-border bg-surface-2 transition hover:border-primary/40"
                             >
-                              <img src={attachment.dataUrl} alt={attachment.name} className="h-28 w-full object-cover" />
+                              <img src={attachment.dataUrl} alt={attachment.name} className="h-28 w-full object-cover" loading="lazy" decoding="async" />
                             </button>
                           ))}
                         </div>
@@ -1533,12 +1539,12 @@ export default function BasicChatPageClient() {
           </div>
 
           <div className="shrink-0 pt-2">
-            <div className="mx-auto w-full max-w-5xl px-4 pb-2">
-              <div className="rounded-[26px] bg-[#2f2f2f] px-3 pt-3 pb-2 shadow-[0_0_15px_rgba(0,0,0,0.10)] ring-1 ring-white/5">
+            <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+              <div className="rounded-[26px] bg-surface-2 px-3 pt-3 pb-2 shadow-[var(--lg-shadow)] ring-1 ring-border">
                 {attachments.length > 0 ? (
                   <div className="mb-2 flex flex-wrap gap-2 px-1">
                     {attachments.map((attachment) => (
-                      <div key={attachment.id} className="group relative overflow-hidden rounded-[14px] border border-white/10 bg-white/5">
+                      <div key={attachment.id} className="group relative overflow-hidden rounded-[14px] border border-border bg-surface">
                         <button type="button" onClick={() => setPreviewImage(attachment.dataUrl)} className="block">
                           <img src={attachment.dataUrl} alt={attachment.name} className="h-16 w-16 object-cover transition group-hover:opacity-80" />
                         </button>
@@ -1554,7 +1560,6 @@ export default function BasicChatPageClient() {
                     ))}
                   </div>
                 ) : null}
-
                 <textarea
                   ref={textareaRef}
                   value={draft}
@@ -1563,21 +1568,20 @@ export default function BasicChatPageClient() {
                   onPaste={handlePaste}
                   placeholder={isImageMode ? "Describe an image to generate" : "Message AI"}
                   rows={1}
-                  className="w-full resize-none bg-transparent px-2 text-[15px] leading-6 text-white outline-none placeholder:text-white/40 custom-scrollbar overflow-y-auto"
+                  className="w-full resize-none bg-transparent px-2 text-[15px] leading-6 text-text-main outline-none placeholder:text-text-muted custom-scrollbar max-h-[25vh] overflow-y-auto"
                 />
 
                 <div className="mt-2 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => fileInputRef.current?.click()} disabled={!activeModel || loadingData} className="p-2 text-white/50 hover:text-white transition rounded-full hover:bg-white/5">
+                    <button type="button" aria-label="Attach files" onClick={() => fileInputRef.current?.click()} disabled={!activeModel || loadingData} className="p-2 text-text-muted hover:text-text-main transition rounded-full hover:bg-surface-2">
                       <span className="material-symbols-outlined text-[20px]">attach_file</span>
                     </button>
                     <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleAttachFiles} />
-
-                    <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-white/5 p-0.5">
+                    <div className="flex items-center gap-0.5 rounded-full border border-border bg-surface p-0.5">
                       <button
                         type="button"
                         onClick={() => selectMode("chat")}
-                        className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${!isImageMode ? "bg-white/15 text-white" : "text-white/50 hover:text-white"}`}
+                        className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${!isImageMode ? "bg-surface-3 text-text-main" : "text-text-muted hover:text-text-main"}`}
                         title="Chat mode"
                       >
                         <span className="material-symbols-outlined text-[16px]">chat</span>
@@ -1586,7 +1590,7 @@ export default function BasicChatPageClient() {
                       <button
                         type="button"
                         onClick={() => selectMode("image")}
-                        className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${isImageMode ? "bg-white/15 text-white" : "text-white/50 hover:text-white"}`}
+                        className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${isImageMode ? "bg-surface-3 text-text-main" : "text-text-muted hover:text-text-main"}`}
                         title="Image generation mode"
                       >
                         <span className="material-symbols-outlined text-[16px]">image</span>
@@ -1599,17 +1603,17 @@ export default function BasicChatPageClient() {
                       <button
                         type="button"
                         onClick={() => setThinkingMenuOpen((value) => !value)}
-                        className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white/70 transition hover:bg-white/10 hover:text-white"
+                        className="flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-text-muted transition hover:bg-surface-3 hover:text-text-main"
                         title="Thinking effort"
                       >
                         <span className="material-symbols-outlined text-[16px]">{activeThinkingLevel.icon}</span>
                         <span className="font-medium">{activeThinkingLevel.label}</span>
-                        <span className="material-symbols-outlined text-[16px] text-white/50">expand_less</span>
+                        <span className="material-symbols-outlined text-[16px] text-text-muted">expand_less</span>
                       </button>
 
                       {thinkingMenuOpen ? (
-                        <div className="absolute bottom-[calc(100%+8px)] left-0 z-30 w-52 overflow-hidden rounded-[16px] border border-white/10 bg-[#262626] p-1.5 shadow-2xl shadow-black/50">
-                          <p className="px-3 py-2 text-[10px] uppercase tracking-[0.22em] text-white/40">Thinking effort</p>
+                        <div className="absolute bottom-[calc(100%+8px)] left-0 z-30 w-52 overflow-hidden rounded-[16px] border border-border bg-surface p-1.5 shadow-[var(--lg-shadow)]">
+                          <p className="px-3 py-2 text-[10px] uppercase tracking-[0.22em] text-text-muted">Thinking effort</p>
                           {THINKING_LEVELS.map((level) => {
                             const isActive = level.value === thinkingLevel;
                             return (
@@ -1620,11 +1624,11 @@ export default function BasicChatPageClient() {
                                   setThinkingLevel(level.value);
                                   setThinkingMenuOpen(false);
                                 }}
-                                className={`flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-left text-sm transition ${isActive ? "bg-blue-500/15 text-white" : "text-white/75 hover:bg-white/8"}`}
+                                className={`flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-left text-sm transition ${isActive ? "bg-primary/10 text-text-main" : "text-text-muted hover:bg-surface-2 hover:text-text-main"}`}
                               >
                                 <span className="material-symbols-outlined text-[18px]">{level.icon}</span>
                                 <span className="flex-1 font-medium">{level.label}</span>
-                                {isActive ? <span className="material-symbols-outlined text-[18px] text-blue-300">check</span> : null}
+                                {isActive ? <span className="material-symbols-outlined text-[18px] text-primary">check</span> : null}
                               </button>
                             );
                           })}
@@ -1633,16 +1637,16 @@ export default function BasicChatPageClient() {
                     </div>
                     ) : null}
 
-                    <span className="text-xs font-medium text-white/30 truncate max-w-[120px]">{activeModel ? activeModel.name : "No model"}</span>
+                    <span className="text-xs font-medium text-text-muted truncate max-w-[120px]">{activeModel ? activeModel.name : "No model"}</span>
                   </div>
 
                   <div className="flex items-center gap-2">
                     {isSending ? (
-                      <button type="button" onClick={handleStop} className="p-2 text-white bg-white/10 hover:bg-white/20 transition rounded-full h-8 w-8 flex items-center justify-center">
+                      <button type="button" aria-label="Stop generating" onClick={handleStop} className="p-2 text-text-main bg-surface-2 hover:bg-surface-3 transition rounded-full h-8 w-8 flex items-center justify-center">
                         <span className="material-symbols-outlined text-[16px]">stop</span>
                       </button>
                     ) : null}
-                    <button onClick={() => sendMessage()} disabled={!canSend} className={`h-8 w-8 rounded-full flex items-center justify-center transition ${canSend ? 'bg-white text-black hover:opacity-90' : 'bg-white/10 text-white/30 cursor-not-allowed'}`}>
+                    <button type="button" aria-label="Send message" onClick={() => sendMessage()} disabled={!canSend} className={`h-8 w-8 rounded-full flex items-center justify-center transition ${canSend ? 'bg-primary text-white hover:bg-primary/90' : 'bg-surface-2 text-text-muted cursor-not-allowed'}`}>
                       <span className="material-symbols-outlined text-[16px]">arrow_upward</span>
                     </button>
                   </div>
@@ -1651,7 +1655,7 @@ export default function BasicChatPageClient() {
             </div>
           </div>
 
-          <p className="mx-auto mt-2 max-w-5xl px-4 pb-4 text-center text-[11px] text-white/30">
+          <p className="mx-auto mt-2 max-w-3xl px-4 pb-4 text-center text-[11px] text-text-muted">
             Model list is filtered from connected providers.
           </p>
         </div>

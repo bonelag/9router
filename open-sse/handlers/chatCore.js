@@ -512,8 +512,17 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     : null);
   const executeUpstream = async (requestBody) => {
     const result = await executor.execute({
-      model, body: requestBody, stream, credentials, providerSessionId: sessionSeed,
-      clientTool, signal: upstreamSignal, log, proxyOptions, providerOverrides,
+      model,
+      body: requestBody,
+      stream,
+      clientRequestedStreaming,
+      credentials,
+      providerSessionId: sessionSeed,
+      clientTool,
+      signal: upstreamSignal,
+      log,
+      proxyOptions,
+      providerOverrides,
     });
     const renamedToolNames = takeRenamedToolNames(requestBody);
     if (renamedToolNames?.size) toolNameMap = new Map([...(toolNameMap || []), ...renamedToolNames]);
