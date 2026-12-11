@@ -5,6 +5,7 @@ import {
   setModelOverride,
   deleteModelOverride,
 } from "@/lib/modelOverridesDb";
+import { syncOpenCodeModelLimits } from "@/app/api/cli-tools/opencode-settings/opencodeSync.js";
 
 export const dynamic = "force-dynamic";
 
@@ -94,6 +95,9 @@ export async function POST(request) {
     if (error) return NextResponse.json({ error }, { status: 400 });
 
     const override = await setModelOverride(providerId, modelId, patch);
+    if (!process.env.VITEST) {
+      await syncOpenCodeModelLimits().catch(() => {});
+    }
     return NextResponse.json({ success: true, override });
   } catch (error) {
     console.log("Error saving model override:", error);
@@ -121,6 +125,9 @@ export async function DELETE(request) {
     }
 
     await deleteModelOverride(providerId, modelId);
+    if (!process.env.VITEST) {
+      await syncOpenCodeModelLimits().catch(() => {});
+    }
     return NextResponse.json({ success: true });
   } catch (error) {
     console.log("Error deleting model override:", error);

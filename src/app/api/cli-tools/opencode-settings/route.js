@@ -2,36 +2,22 @@
 
 import { NextResponse } from "next/server";
 import { resolveCliApiKey } from "../resolveApiKey.js";
-import { ALIAS_TO_ID } from "@/shared/constants/providers";
-import { PROVIDER_ID_TO_ALIAS } from "@/shared/constants/models";
-import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
+import { loadModelResolutionContext, resolveOpenCodeModelEntryMeta } from "@/lib/modelLimits";
+import {
+  buildOpenCodeModelEntry,
+  getOpenCodeConfigDir,
+  getOpenCodeConfigPath,
+  readOpenCodeConfig,
+} from "./opencodeSync.js";
 import { exec } from "child_process";
 import { promisify } from "util";
 import fs from "fs/promises";
-import path from "path";
 import os from "os";
 
 const execAsync = promisify(exec);
 
-const getConfigDir = () => path.join(os.homedir(), ".config", "opencode");
-const getConfigPath = () => path.join(getConfigDir(), "opencode.json");
-
-const ALIAS_TO_PROVIDER_ID = {
-  ...Object.fromEntries(Object.entries(PROVIDER_ID_TO_ALIAS).map(([id, alias]) => [alias, id])),
-  ...ALIAS_TO_ID,
-};
-
-// opencode "variants" built from the levels 9Router itself offers for a model
-// ("alias/model" → same set as the dashboard picker). Returns null when the
-// model has no reasoning levels, so nothing is written for it.
-const buildEffortVariants = (fullModelId) => {
-  const slash = fullModelId.indexOf("/");
-  if (slash <= 0) return null;
-  const alias = fullModelId.slice(0, slash);
-  const levels = getThinkingLevels(ALIAS_TO_PROVIDER_ID[alias] || alias, fullModelId.slice(slash + 1));
-  if (!Array.isArray(levels) || levels.length === 0) return null;
-  return Object.fromEntries(levels.map((level) => [level, { reasoningEffort: level }]));
-};
+const getConfigDir = getOpenCodeConfigDir;
+const getConfigPath = getOpenCodeConfigPath;
 
 // Check if opencode CLI is installed (via which/where or config file exists)
 const checkOpenCodeInstalled = async () => {
@@ -53,22 +39,6 @@ const checkOpenCodeInstalled = async () => {
   }
 };
 
-const readConfig = async () => {
-  try {
-    const content = await fs.readFile(getConfigPath(), "utf-8");
-    // opencode config files may use JSONC format (trailing commas, comments).
-    // Strip trailing commas before parsing to avoid SyntaxError on valid JSONC.
-    const stripped = content.replace(/,(\s*[}\]])/g, "$1");
-    return JSON.parse(stripped);
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    // If the config file exists but is unparseable (corrupted, exotic JSONC),
-    // treat it as "no config" rather than throwing a 500 that the UI
-    // misinterprets as "opencode not installed".
-    return null;
-  }
-};
-
 const has9RouterConfig = (config) => {
   if (!config?.provider) return false;
   return !!config.provider["9router"];
@@ -87,9 +57,17 @@ export async function GET() {
       });
     }
 
-    const config = await readConfig();
+    const config = await readOpenCodeConfig();
     const providerConfig = config?.provider?.["9router"];
     const modelMap = providerConfig?.models || {};
+    const modelKeys = Object.keys(modelMap);
+    const modelLimits = {};
+    if (modelKeys.length > 0) {
+      const resolutionCtx = await loadModelResolutionContext();
+      for (const m of modelKeys) {
+        modelLimits[m] = resolveOpenCodeModelEntryMeta(m, resolutionCtx).limit;
+      }
+    }
 
     return NextResponse.json({
       installed: true,
@@ -97,9 +75,10 @@ export async function GET() {
       has9Router: has9RouterConfig(config),
       configPath: getConfigPath(),
         opencode: {
-          models: Object.keys(modelMap),
+          models: modelKeys,
           activeModel: config?.model?.startsWith("9router/") ? config.model.replace(/^9router\//, "") : null,
           baseURL: providerConfig?.options?.baseURL || null,
+          modelLimits,
         },
     });
   } catch (error) {
@@ -126,11 +105,7 @@ export async function POST(request) {
     await fs.mkdir(configDir, { recursive: true });
 
     // Read existing config or start fresh
-    let config = {};
-    try {
-      const existing = await fs.readFile(configPath, "utf-8");
-      config = JSON.parse(existing);
-    } catch { /* No existing config */ }
+    const config = (await readOpenCodeConfig(configPath)) || {};
 
     const normalizedBaseUrl = baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
     const keyToUse = await resolveCliApiKey(apiKey);
@@ -152,14 +127,12 @@ export async function POST(request) {
     // Ensure models map exists
     existingProvider.models = existingProvider.models || {};
 
+    const resolutionCtx = await loadModelResolutionContext();
+
     // Add or update entries for all requested models
     for (const m of modelsArray) {
       if (!m || typeof m !== "string") continue;
-      const entry = { name: m, modalities: { input: ["text", "image"], output: ["text"] } };
-      // Keep variants the user already tuned; only generate them when absent.
-      const variants = existingProvider.models[m]?.variants || buildEffortVariants(m);
-      if (variants) entry.variants = variants;
-      existingProvider.models[m] = entry;
+      existingProvider.models[m] = buildOpenCodeModelEntry(m, existingProvider.models[m], resolutionCtx);
     }
 
     // Save merged provider back

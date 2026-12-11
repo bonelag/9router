@@ -239,7 +239,22 @@ async function listModels(server, apiKey) {
   const res = await request(`${server}/v1/models`, { apiKey });
   if (res.status === 401) throw new Error("API key rejected by server (/v1/models returned 401)");
   if (res.status !== 200) return null;
-  return new Set((res.data?.data || []).map((m) => m.id));
+  const rows = Array.isArray(res.data?.data) ? res.data.data : [];
+  const ids = new Set();
+  const limits = new Map();
+  for (const m of rows) {
+    if (!m?.id) continue;
+    ids.add(m.id);
+    const context = Number.isFinite(m.context_length) ? m.context_length : m.capabilities?.contextWindow;
+    const output = Number.isFinite(m.max_completion_tokens) ? m.max_completion_tokens : m.capabilities?.maxOutput;
+    if (Number.isFinite(context) && context > 0) {
+      limits.set(m.id, {
+        context: Math.floor(context),
+        ...(Number.isFinite(output) && output > 0 ? { output: Math.floor(output) } : {}),
+      });
+    }
+  }
+  return { ids, limits };
 }
 
 async function promptTools() {
@@ -337,7 +352,7 @@ async function runConnect(argv) {
   const available = await listModels(server, apiKey);
   const warnMissing = (label, model, flag) => {
     // Claude Code's "[1m]" context marker is part of the env value, not the model id.
-    if (available && !available.has(model.replace(/\[1m\]$/, ""))) {
+    if (available?.ids && !available.ids.has(model.replace(/\[1m\]$/, ""))) {
       console.log(`\x1b[33m⚠ ${label}: "${model}" not listed by server — override with ${flag} <model>\x1b[0m`);
     }
   };
@@ -375,7 +390,7 @@ async function runConnect(argv) {
       console.log(`⏭  ${t.name}: no model configured on the server — skipped (pass --model <model>)`);
       continue;
     }
-    const ctx = { baseUrl: server, apiKey, model: toolModels[t.id], claudeModels };
+    const ctx = { baseUrl: server, apiKey, model: toolModels[t.id], claudeModels, modelLimits: available?.limits };
     try {
       const files = await t.apply(ctx);
       console.log(`✅ ${t.name} → ${files.join(", ")}`);

@@ -192,14 +192,19 @@ const opencode = {
     const m = data?.config?.model;
     return isStr(m) && m.startsWith("9router/") ? m.slice("9router/".length) : null;
   },
-  async apply({ baseUrl, apiKey, model }) {
+  async apply({ baseUrl, apiKey, model, modelLimits }) {
     const file = opencodePath();
     const cfg = readJson(file) || {};
     cfg.provider = cfg.provider || {};
     const p = cfg.provider["9router"] || { npm: "@ai-sdk/openai-compatible", options: {}, models: {} };
     p.options = { ...p.options, baseURL: v1(baseUrl), apiKey };
     p.models = p.models || {};
-    p.models[model] = { name: model, modalities: { input: ["text", "image"], output: ["text"] } };
+    const limit = modelLimits instanceof Map ? modelLimits.get(model) : modelLimits?.[model];
+    p.models[model] = {
+      name: model,
+      ...(limit ? { limit } : {}),
+      modalities: { input: ["text", "image"], output: ["text"] },
+    };
     cfg.provider["9router"] = p;
     cfg.model = `9router/${model}`;
     cfg.agent = cfg.agent || {};

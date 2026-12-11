@@ -2297,7 +2297,7 @@ export default function ProviderDetailPage() {
         model={editingModel}
         connections={connections}
         override={editingModel ? modelOverrides[editingModel.id] : null}
-        defaultContextWindow={editingModel ? getCaps(`${providerStorageAlias}/${editingModel.id}`)?.contextWindow : undefined}
+        defaultContextWindow={editingModel ? (getCaps(`${providerStorageAlias}/${editingModel.id}`)?.defaultContextWindow ?? getCaps(`${providerStorageAlias}/${editingModel.id}`)?.contextWindow) : undefined}
         thinkingLevels={editingModel ? getThinkingLevels(providerId, editingModel.id) : null}
         onSave={handleSaveModelOverride}
       />

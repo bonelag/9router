@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
+import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import Image from "next/image";
 import BaseUrlSelect from "./BaseUrlSelect";
 import { rememberEndpoint } from "./cliEndpointPresets";
@@ -9,6 +10,7 @@ import ApiKeySelect from "./ApiKeySelect";
 import { matchKnownEndpoint } from "./cliEndpointMatch";
 
 export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, apiKeys, activeProviders, cloudEnabled, initialStatus, tunnelEnabled, tunnelPublicUrl, tailscaleEnabled, tailscaleUrl }) {
+  const { getCaps } = useModelCaps();
   const [status, setStatus] = useState(initialStatus || null);
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -79,7 +81,7 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
         ? selectedApiKey
         : (!cloudEnabled ? "sk_9router" : selectedApiKey);
       const validActiveModel = models.includes(activeModel) ? activeModel : (models[0] || "");
-      await fetch("/api/cli-tools/opencode-settings", {
+      const res = await fetch("/api/cli-tools/opencode-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -90,6 +92,7 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
           subagentModel,
         }),
       });
+      if (res.ok) checkStatus();
     } catch (error) {
       console.log("Error saving models:", error);
     }
@@ -196,7 +199,20 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
 
     const modelsObj = {};
     modelsToShow.forEach(m => {
-      modelsObj[m] = { name: m, modalities: { input: ["text", "image"], output: ["text"] } };
+      const serverLimit = status?.opencode?.modelLimits?.[m];
+      const caps = getCaps(m);
+      const capsLimit = Number.isFinite(caps?.contextWindow) && caps.contextWindow > 0
+        ? {
+            context: caps.contextWindow,
+            ...(Number.isFinite(caps?.maxOutput) && caps.maxOutput > 0 ? { output: caps.maxOutput } : {}),
+          }
+        : undefined;
+      const limit = serverLimit || capsLimit;
+      modelsObj[m] = {
+        name: m,
+        ...(limit ? { limit } : {}),
+        modalities: { input: ["text", "image"], output: ["text"] },
+      };
     });
 
     return [{

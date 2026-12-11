@@ -8,7 +8,18 @@ import {
   isOpenAICompatibleProvider,
   resolveProviderId,
 } from "@/shared/constants/providers";
+import * as localDb from "@/lib/localDb";
 import { getProviderConnections, getCombos, getCustomModels, getModelAliases, getSettings } from "@/lib/localDb";
+import {
+  BUILTIN_ALIAS_TO_PROVIDER_ID,
+  applyContextWindowOverride,
+  buildProviderAliasIndex,
+  comboSeatCapabilities,
+  comboSeatLimits,
+  getOverrideEntry,
+  isCompatibleProviderId,
+  safeCallMethod,
+} from "@/lib/modelLimits";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { getDeletedModels } from "@/lib/deletedModelsDb";
 import { getModelOverrides } from "@/lib/modelOverridesDb";
@@ -51,41 +62,7 @@ async function resolveQoderLiveModels(conn, provider) {
   return { models: models.map((m) => ({ id: m.id, name: m.name })) };
 }
 
-// Combo seats use UI aliases; the model registry also has transport aliases.
-// Capability overrides and catalog limits are keyed by provider id.
-const ALIAS_TO_PROVIDER_ID = {
-  ...Object.fromEntries(
-    Object.entries(PROVIDER_ID_TO_ALIAS).map(([id, alias]) => [alias, id])
-  ),
-  ...ALIAS_TO_ID,
-};
-
-function getOverrideEntry(overrides, providerKeys, modelId) {
-  if (!overrides || !modelId) return null;
-  for (const key of providerKeys) {
-    const entry = key ? overrides[key]?.[modelId] : null;
-    if (entry) return entry;
-  }
-  return null;
-}
-
-function applyContextWindowOverride(caps, override) {
-  if (!caps || !Number.isFinite(override?.contextWindow)) return caps;
-  return { ...caps, contextWindow: override.contextWindow };
-}
-
-function comboSeatCapabilities(seat, overrides = null) {
-  const slash = seat.indexOf("/");
-  if (slash <= 0) return null;
-  const alias = seat.slice(0, slash);
-  const providerId = ALIAS_TO_PROVIDER_ID[alias] || alias;
-  // Strip a trailing thinking-level override like "(max)" or "(high)" before the
-  // capability lookup — it is not part of the model id. Otherwise the lookup
-  // misses the provider-scoped catalog entry and falls through to a default.
-  const modelId = seat.slice(slash + 1).replace(/\([^()]+\)\s*$/, "").trim();
-  const caps = getCapabilitiesForModel(providerId, modelId);
-  return applyContextWindowOverride(caps, getOverrideEntry(overrides, [providerId, alias], modelId));
-}
+// Alias map lives in @/lib/modelLimits so /v1/models and opencode-settings agree.
 
 // Per-provider live model resolvers. Each receives a connection record and
 // returns { models: [{ id, name? }, ...] } | null on failure.
@@ -356,46 +333,7 @@ function comboMatchesKinds(combo, kindFilter) {
   return kindFilter.includes(kind);
 }
 
-// Nested combo names are valid seats — the model selector exposes them and
-// chat routing resolves them recursively — but a no-slash seat is otherwise
-// treated as a literal model and publishes the 200k floor. Expand nested
-// names (cycle-guarded) so the published window is the true min across the
-// whole chain.
-function comboSeatLimits(combo, combosByName, visiting = new Set(), overrides = null) {
-  const name = typeof combo?.name === "string" ? combo.name : null;
-  if (name) {
-    if (visiting.has(name)) return { contextWindow: undefined, maxOutput: undefined };
-    visiting.add(name);
-  }
-
-  let contextWindow = Infinity;
-  let maxOutput = Infinity;
-  try {
-    for (const seat of Array.isArray(combo?.models) ? combo.models : []) {
-      if (typeof seat !== "string") continue;
-      const slash = seat.indexOf("/");
-      if (slash <= 0) {
-        const nested = combosByName.get(seat);
-        if (nested) {
-          const nestedLimits = comboSeatLimits(nested, combosByName, visiting, overrides);
-          if (Number.isFinite(nestedLimits.contextWindow)) contextWindow = Math.min(contextWindow, nestedLimits.contextWindow);
-          if (Number.isFinite(nestedLimits.maxOutput)) maxOutput = Math.min(maxOutput, nestedLimits.maxOutput);
-          continue;
-        }
-      }
-      const caps = comboSeatCapabilities(seat, overrides) || getCapabilitiesForModel(null, seat);
-      if (Number.isFinite(caps?.contextWindow)) contextWindow = Math.min(contextWindow, caps.contextWindow);
-      if (Number.isFinite(caps?.maxOutput)) maxOutput = Math.min(maxOutput, caps.maxOutput);
-    }
-  } finally {
-    if (name) visiting.delete(name);
-  }
-
-  return {
-    contextWindow: Number.isFinite(contextWindow) ? contextWindow : undefined,
-    maxOutput: Number.isFinite(maxOutput) ? maxOutput : undefined,
-  };
-}
+// Nested-combo seat limits are resolved in @/lib/modelLimits.
 
 /**
  * Build OpenAI-format models list filtered by service kinds.
@@ -453,6 +391,8 @@ export async function buildModelsList(kindFilter, options = {}) {
   } catch (e) {
     console.log("Could not fetch model overrides");
   }
+  const providerNodes = await safeCallMethod(localDb, "getProviderNodes", []);
+  const aliasIndex = buildProviderAliasIndex(providerNodes, connections);
   const isDisabled = (alias, modelId) => Array.isArray(disabledByAlias[alias]) && disabledByAlias[alias].includes(modelId);
   const isDeleted = (alias, modelId) => Array.isArray(deletedByAlias[alias]) && deletedByAlias[alias].includes(modelId);
   const overrideFor = (providerKeys, modelId) => getOverrideEntry(modelOverrides, providerKeys, modelId);
@@ -494,13 +434,13 @@ export async function buildModelsList(kindFilter, options = {}) {
     if (combo.kind === "webSearch" || combo.kind === "webFetch") {
       entry.kind = combo.kind;
     } else {
-      const comboCaps = aggregateComboCapabilities(combo.models, comboByName, (seat) => comboSeatCapabilities(seat, modelOverrides));
+      const comboCaps = aggregateComboCapabilities(combo.models, comboByName, (seat) => comboSeatCapabilities(seat, modelOverrides, aliasIndex));
       if (comboCaps) entry.capabilities = comboCaps;
       // Any seat can serve the request, so the only window a combo can promise is
       // its smallest. Combo entries were the only models on this endpoint that
       // published no limits at all, which leaves a client to guess from the name —
       // and it guesses high (see the snake_case note on the per-provider path).
-      const { contextWindow, maxOutput } = comboSeatLimits(combo, combosByName, new Set(), modelOverrides);
+      const { contextWindow, maxOutput } = comboSeatLimits(combo, combosByName, new Set(), modelOverrides, aliasIndex);
       if (Number.isFinite(contextWindow)) entry.context_length = contextWindow;
       if (Number.isFinite(maxOutput)) entry.max_completion_tokens = maxOutput;
     }
@@ -510,7 +450,7 @@ export async function buildModelsList(kindFilter, options = {}) {
   if (connections.length === 0) {
     // DB unavailable -> return static models, filtered by per-model kind
     for (const [alias, providerModels] of Object.entries(PROVIDER_MODELS)) {
-      const providerId = ALIAS_TO_PROVIDER_ID[alias] || alias;
+      const providerId = BUILTIN_ALIAS_TO_PROVIDER_ID[alias] || alias;
       if (!providerMatchesKinds(providerId, kindFilter)) continue;
       for (const model of providerModels) {
         if (!kindFilter.includes(modelKind(model))) continue;
@@ -562,6 +502,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       const staticAlias = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
       const outputAlias = (
         conn?.providerSpecificData?.prefix
+        || aliasIndex.providerIdToPrefix[providerId]
         || getProviderAlias(providerId)
         || staticAlias
       ).trim();
@@ -574,8 +515,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       }
       const hasExplicitEnabledModels =
         Array.isArray(enabledModels) && enabledModels.length > 0;
-      const isCompatibleProvider =
-        isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId);
+      const isCompatibleProvider = isCompatibleProviderId(providerId);
       const catalogProvider = isCompatibleProvider ? outputAlias : providerId;
 
       // Build kind lookup for static models so we can filter even when only IDs are exposed

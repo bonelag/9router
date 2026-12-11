@@ -258,6 +258,33 @@ describe("connect run()", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("writes opencode limit from /v1/models context_length and max_completion_tokens", async () => {
+    const fetchSpy = mockServer();
+    const base = fetchSpy.getMockImplementation();
+    fetchSpy.mockImplementation((url) => {
+      const u = String(url);
+      if (u.endsWith("/api/cli-tools/opencode-settings")) {
+        return Promise.resolve(new Response(JSON.stringify({
+          installed: true,
+          config: { model: "9router/xci/gpt-6.1-sol", provider: { "9router": { options: { apiKey: SERVER_KEY } } } },
+        }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (u.endsWith("/v1/models")) {
+        return Promise.resolve(new Response(JSON.stringify({
+          data: [{ id: "xci/gpt-6.1-sol", context_length: 272000, max_completion_tokens: 128000 }],
+        }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      return base(url);
+    });
+
+    expect(await connect.run(["http://gw.test", "--password", "x", "--tools", "opencode"])).toBe(0);
+    const cfg = readJson(path.join(home, ".config", "opencode", "opencode.json"));
+    expect(cfg.provider["9router"].models["xci/gpt-6.1-sol"].limit).toEqual({
+      context: 272000,
+      output: 128000,
+    });
+  });
+
   it("clears a stale Claude tier the server no longer sets", async () => {
     const f = path.join(home, ".claude", "settings.json");
     fs.mkdirSync(path.dirname(f), { recursive: true });
