@@ -1,7 +1,7 @@
 import { PROVIDER_MODELS } from "@/shared/constants/models";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { getDeletedModels } from "@/lib/deletedModelsDb";
-import { getProviderAlias } from "@/shared/constants/providers";
+import { collectProviderKeys, isModelSuppressed } from "@/lib/modelVisibility";
 
 /**
  * Handle CORS preflight
@@ -41,12 +41,9 @@ export async function GET() {
     }
     
     for (const [provider, providerModels] of Object.entries(PROVIDER_MODELS)) {
-      const alias = getProviderAlias(provider) || provider;
-      const delList = deleted[alias] || deleted[provider] || [];
-      const list = disabled[alias] || disabled[provider] || [];
+      const keys = collectProviderKeys(provider);
       for (const model of providerModels) {
-        if (delList.includes(model.id)) continue;
-        if (list.includes(model.id)) continue;
+        if (isModelSuppressed(disabled, deleted, keys, model.id)) continue;
         addModel({
           name: `models/${provider}/${model.id}`,
           displayName: model.name || model.id,

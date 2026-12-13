@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCustomModels, addCustomModel, deleteCustomModel, deleteCustomModelsForProvider } from "@/models";
+import { restoreOfficialModels } from "@/lib/deletedModelsDb";
 import { CAPACITY_META, isSttTransport } from "@/shared/constants/models";
 
 export const dynamic = "force-dynamic";
@@ -61,6 +62,7 @@ export async function POST(request) {
       ...(cleanTransport ? { transport: cleanTransport } : {}),
       ...(cleanUpstreamModelId ? { upstreamModelId: cleanUpstreamModelId } : {}),
     });
+    await restoreOfficialModels(providerAlias, [id]);
     return NextResponse.json({ success: true, added });
   } catch (error) {
     console.log("Error adding custom model:", error);

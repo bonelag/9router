@@ -260,7 +260,8 @@ const PROVIDER_MODELS_CONFIG = {
       (data?.data || data?.models || [])
         .filter((m) => {
           const id = m.id || m.name || "";
-          return id.endsWith("-free") || id.includes("-free");
+          if (!id || id === "deepseek-v4-flash-free") return false;
+          return id.endsWith("-free") || id.includes("-free") || id === "big-pickle";
         })
         .map((m) => ({
           id: m.id || m.name,

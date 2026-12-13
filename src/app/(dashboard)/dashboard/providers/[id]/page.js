@@ -387,7 +387,7 @@ export default function ProviderDetailPage() {
 
   const handleEnableModel = async (modelId) => {
     const prevIds = disabledModelIds;
-    const nextIds = prevIds.filter((id) => id !== modelId);
+    const nextIds = prevIds.filter((id) => id !== modelId && id !== "*");
     setDisabledModelIds(nextIds);
     const cacheKey = `/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`;
     setCached(cacheKey, { ids: nextIds });
@@ -412,7 +412,8 @@ export default function ProviderDetailPage() {
       onConfirm: async () => {
         setConfirmState(null);
         const prevIds = disabledModelIds;
-        const nextIds = Array.from(new Set([...prevIds, ...ids]));
+        const idsWithWildcard = Array.from(new Set(["*", ...ids]));
+        const nextIds = Array.from(new Set([...prevIds, ...idsWithWildcard]));
         setDisabledModelIds(nextIds);
         const cacheKey = `/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`;
         setCached(cacheKey, { ids: nextIds });
@@ -420,7 +421,7 @@ export default function ProviderDetailPage() {
           const res = await fetch("/api/models/disabled", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ providerAlias: providerStorageAlias, ids }),
+            body: JSON.stringify({ providerAlias: providerStorageAlias, ids: idsWithWildcard }),
           });
           if (!res.ok) throw new Error("Failed to disable all models");
         } catch (error) {
@@ -465,26 +466,23 @@ export default function ProviderDetailPage() {
         const aliasNamesToDelete = modelsList
           .filter((m) => m.source === "alias" && m.alias)
           .map((m) => m.alias);
-        const officialIds = Array.from(new Set([
+        const deletedIds = Array.from(new Set([
+          "*",
           ...staticModels.map((m) => m.id),
-          ...modelsList
-            .filter((m) => m.source !== "custom" && m.source !== "alias")
-            .map((m) => m.id),
+          ...modelsList.map((m) => m.id),
         ]));
 
         const nextCustom = prevCustom.filter((m) => m.providerAlias !== providerStorageAlias);
         const nextAliases = { ...prevAliases };
         for (const a of aliasNamesToDelete) delete nextAliases[a];
-        const nextDeleted = officialIds.length > 0 ? Array.from(new Set([...prevDeleted, ...officialIds])) : prevDeleted;
+        const nextDeleted = Array.from(new Set([...prevDeleted, ...deletedIds]));
 
         setCustomModels(nextCustom);
         setCached("/api/models/custom", { models: nextCustom });
         setModelAliases(nextAliases);
         setCached("/api/models/alias", { aliases: nextAliases });
-        if (officialIds.length > 0) {
-          setDeletedModelIds(nextDeleted);
-          setCached(`/api/models/deleted?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { ids: nextDeleted });
-        }
+        setDeletedModelIds(nextDeleted);
+        setCached(`/api/models/deleted?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { ids: nextDeleted });
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("customModelChanged"));
         }
@@ -493,14 +491,12 @@ export default function ProviderDetailPage() {
           const ops = [
             fetch(`/api/models/custom?providerAlias=${encodeURIComponent(providerStorageAlias)}&all=true`, { method: "DELETE" }),
             ...aliasNamesToDelete.map((a) => fetch(`/api/models/alias?alias=${encodeURIComponent(a)}`, { method: "DELETE" })),
-          ];
-          if (officialIds.length > 0) {
-            ops.push(fetch("/api/models/deleted", {
+            fetch("/api/models/deleted", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ providerAlias: providerStorageAlias, ids: officialIds }),
-            }));
-          }
+              body: JSON.stringify({ providerAlias: providerStorageAlias, ids: deletedIds }),
+            }),
+          ];
           const results = await Promise.allSettled(ops);
           const anyFailed = results.some((r) => r.status !== "fulfilled" || !r.value?.ok);
           if (anyFailed) throw new Error("One or more model deletions failed");
@@ -554,7 +550,9 @@ export default function ProviderDetailPage() {
       }).filter(Boolean);
 
       if (providerId === "opencode" || providerStorageAlias === "oc" || providerId === "opencode-free") {
-        cleanServerModels = cleanServerModels.filter((m) => m.id.endsWith("-free") || m.id.includes("-free"));
+        cleanServerModels = cleanServerModels.filter(
+          (m) => m.id !== "deepseek-v4-flash-free" && (m.id.endsWith("-free") || m.id.includes("-free") || m.id === "big-pickle")
+        );
       }
 
       const serverModelIds = new Set(cleanServerModels.map((m) => m.id));
@@ -572,16 +570,19 @@ export default function ProviderDetailPage() {
         });
       }
 
-      // 2. Un-delete any static models that DO exist on the server
-      const staticIdsToUndelete = staticModels
-        .map((m) => m.id)
-        .filter((id) => serverModelIds.has(id) && deletedModelIds.includes(id));
+      // 2. Un-delete wildcard suppression and any server models currently marked deleted
+      const idsToUndelete = Array.from(new Set([
+        ...(deletedModelIds.includes("*") ? ["*"] : []),
+        ...cleanServerModels
+          .map((m) => m.id)
+          .filter((id) => deletedModelIds.includes(id)),
+      ]));
 
-      if (staticIdsToUndelete.length > 0) {
+      if (idsToUndelete.length > 0) {
         await fetch("/api/models/deleted", {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ providerAlias: providerStorageAlias, ids: staticIdsToUndelete }),
+          body: JSON.stringify({ providerAlias: providerStorageAlias, ids: idsToUndelete }),
         });
       }
 
@@ -942,6 +943,14 @@ export default function ProviderDetailPage() {
   // STT_TRANSPORT_META); the API only honours it on type "stt" records.
   const handleAddCustomModel = async (modelId, type = "llm", providerAliasOverride = providerStorageAlias, caps, transport) => {
     const prevModels = customModels;
+    const prevDeleted = deletedModelIds;
+    const deletedCacheKey = `/api/models/deleted?providerAlias=${encodeURIComponent(providerStorageAlias)}`;
+    const shouldClearDeleted =
+      providerAliasOverride === providerStorageAlias &&
+      (prevDeleted.includes("*") || prevDeleted.includes(modelId));
+    const nextDeleted = shouldClearDeleted
+      ? prevDeleted.filter((id) => id !== "*" && id !== modelId)
+      : prevDeleted;
     const optimisticEntry = {
       providerAlias: providerAliasOverride,
       id: modelId,
@@ -953,6 +962,10 @@ export default function ProviderDetailPage() {
     const nextModels = [...prevModels, optimisticEntry];
     setCustomModels(nextModels);
     setCached("/api/models/custom", { models: nextModels });
+    if (shouldClearDeleted) {
+      setDeletedModelIds(nextDeleted);
+      setCached(deletedCacheKey, { ids: nextDeleted });
+    }
     if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
 
     try {
@@ -969,27 +982,56 @@ export default function ProviderDetailPage() {
       console.log("Error adding custom model:", error);
       setCustomModels(prevModels);
       setCached("/api/models/custom", { models: prevModels });
+      if (shouldClearDeleted) {
+        setDeletedModelIds(prevDeleted);
+        setCached(deletedCacheKey, { ids: prevDeleted });
+      }
       notify.error(error?.message || "Failed to add custom model");
     }
   };
 
   const handleDeleteCustomModel = async (modelId, type = "llm", providerAliasOverride = providerStorageAlias) => {
     const prevModels = customModels;
+    const prevDeleted = deletedModelIds;
+    const shouldMarkDeleted = !isCompatible && type === "llm";
+    const isCurrentProvider = providerAliasOverride === providerStorageAlias;
+    const deletedCacheKey = `/api/models/deleted?providerAlias=${encodeURIComponent(providerStorageAlias)}`;
     const nextModels = prevModels.filter(
       (m) => !(m.providerAlias === providerAliasOverride && m.id === modelId && (m.kind || m.type || "llm") === type)
     );
+    const nextDeleted = shouldMarkDeleted && isCurrentProvider && !prevDeleted.includes(modelId)
+      ? [...prevDeleted, modelId]
+      : prevDeleted;
     setCustomModels(nextModels);
     setCached("/api/models/custom", { models: nextModels });
+    if (shouldMarkDeleted && isCurrentProvider) {
+      setDeletedModelIds(nextDeleted);
+      setCached(deletedCacheKey, { ids: nextDeleted });
+    }
     if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
 
     try {
       const params = new URLSearchParams({ providerAlias: providerAliasOverride, id: modelId, type });
-      const res = await fetch(`/api/models/custom?${params}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete custom model");
+      const ops = [fetch(`/api/models/custom?${params}`, { method: "DELETE" })];
+      if (shouldMarkDeleted) {
+        ops.push(
+          fetch("/api/models/deleted", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ providerAlias: providerAliasOverride, ids: [modelId] }),
+          })
+        );
+      }
+      const results = await Promise.all(ops);
+      if (results.some((res) => !res.ok)) throw new Error("Failed to delete custom model");
     } catch (error) {
       console.log("Error deleting custom model:", error);
       setCustomModels(prevModels);
       setCached("/api/models/custom", { models: prevModels });
+      if (shouldMarkDeleted && isCurrentProvider) {
+        setDeletedModelIds(prevDeleted);
+        setCached(deletedCacheKey, { ids: prevDeleted });
+      }
       notify.error("Failed to delete custom model");
     }
   };
@@ -1704,13 +1746,17 @@ export default function ProviderDetailPage() {
     // Combine hardcoded models with Kilo free models (deduplicated)
     // Exclude non-llm models (embedding, tts, etc.) — they have dedicated pages under media-providers
     const deletedSet = new Set(deletedModelIds);
-    const allModels = [
-      ...models,
-      ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
-    ]
-      .filter((m) => { const k = getModelKind(m); return !k || k === "llm"; })
-      .filter((m) => !deletedSet.has(m.id));
+    const isAllDeleted = deletedSet.has("*");
+    const allModels = isAllDeleted
+      ? []
+      : [
+          ...models,
+          ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
+        ]
+          .filter((m) => { const k = getModelKind(m); return !k || k === "llm"; })
+          .filter((m) => !deletedSet.has(m.id));
     const disabledSet = new Set(disabledModelIds);
+    const isAllDisabled = disabledSet.has("*");
     const customModelRows = getProviderCustomModelRows({
       customModels,
       modelAliases,
@@ -1756,7 +1802,7 @@ export default function ProviderDetailPage() {
             isTesting={testingModelIds.has(model.id)}
             isCustom
             isFree={false}
-            isEnabled={!disabledSet.has(model.id)}
+            isEnabled={!isAllDisabled && !disabledSet.has(model.id)}
             onToggle={(checked) => (checked ? handleEnableModel(model.id) : handleDisableModel(model.id))}
             caps={getRowCaps(model.id)}
             thinkingSuffix={modelOverrides[model.id]?.effort || resolveThinkingSuffix(model.id)}
@@ -1786,7 +1832,7 @@ export default function ProviderDetailPage() {
               onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
               isTesting={testingModelIds.has(model.id)}
               isFree={model.isFree}
-              isEnabled={!disabledSet.has(model.id)}
+              isEnabled={!isAllDisabled && !disabledSet.has(model.id)}
               onToggle={(checked) => (checked ? handleEnableModel(model.id) : handleDisableModel(model.id))}
               caps={getRowCaps(model.id)}
               thinkingSuffix={modelOverrides[model.id]?.effort || resolveThinkingSuffix(model.id)}
@@ -2355,12 +2401,15 @@ export default function ProviderDetailPage() {
           </div>
           {!isCompatible && (() => {
             const deletedSet = new Set(deletedModelIds);
-            const visibleOfficial = [
-              ...models,
-              ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
-            ]
-              .filter((m) => { const k = getModelKind(m); return !k || k === "llm"; })
-              .filter((m) => !deletedSet.has(m.id));
+            const isAllDeleted = deletedSet.has("*");
+            const visibleOfficial = isAllDeleted
+              ? []
+              : [
+                  ...models,
+                  ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
+                ]
+                  .filter((m) => { const k = getModelKind(m); return !k || k === "llm"; })
+                  .filter((m) => !deletedSet.has(m.id));
             const customModelRows = getProviderCustomModelRows({
               customModels,
               modelAliases,
@@ -2370,7 +2419,9 @@ export default function ProviderDetailPage() {
             });
             const totalVisible = [...customModelRows, ...visibleOfficial];
             const allIds = totalVisible.map((m) => m.id);
-            const visibleActiveIds = allIds.filter((id) => !disabledModelIds.includes(id));
+            const visibleActiveIds = disabledModelIds.includes("*")
+              ? []
+              : allIds.filter((id) => !disabledModelIds.includes(id));
             return (
               <div className="flex items-center gap-2 flex-wrap">
                 <Button

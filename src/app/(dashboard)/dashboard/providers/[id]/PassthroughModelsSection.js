@@ -220,7 +220,7 @@ export default function PassthroughModelsSection({ providerAlias, modelAliases, 
                 copied={copied}
                 onCopy={onCopy}
                 onDeleteAlias={() => source === "custom" ? onDeleteCustomModel(id) : onDeleteAlias(alias)}
-                isEnabled={!disabledSet.has(id)}
+                isEnabled={!disabledSet.has("*") && !disabledSet.has(id)}
                 onToggle={(checked) => (checked ? onEnableModel?.(id) : onDisableModel?.(id))}
               />
             ))

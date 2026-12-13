@@ -181,7 +181,9 @@ export default function CompatibleModelsSection({
   );
 
   const visibleIds = filteredModels.map((model) => model.id);
-  const visibleActiveIds = visibleIds.filter((id) => !disabledSet.has(id));
+  const visibleActiveIds = disabledSet.has("*")
+    ? []
+    : visibleIds.filter((id) => !disabledSet.has(id));
 
   const handleAdd = async () => {
     if (!trimmedInput || adding) return;
@@ -355,7 +357,7 @@ export default function CompatibleModelsSection({
             </div>
           ) : (
             filteredModels.map(({ id, alias, source }) => {
-              const isEnabled = !disabledSet.has(id);
+              const isEnabled = !disabledSet.has("*") && !disabledSet.has(id);
               return (
                 <CompatibleModelRow
                   key={`${source}-${providerStorageAlias}/${id}`}

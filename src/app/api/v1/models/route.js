@@ -23,6 +23,12 @@ import {
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { getDeletedModels } from "@/lib/deletedModelsDb";
 import { getModelOverrides } from "@/lib/modelOverridesDb";
+import {
+  collectProviderKeys,
+  hasProviderWildcard,
+  isModelSuppressed,
+  shouldSuppressLiveCatalog,
+} from "@/lib/modelVisibility";
 import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyAccess.js";
 import { resolveKiroModels } from "open-sse/services/kiroModels.js";
 import { resolveKimchiModels } from "open-sse/services/kimchiModels.js";
@@ -395,8 +401,6 @@ export async function buildModelsList(kindFilter, options = {}) {
   }
   const providerNodes = await safeCallMethod(localDb, "getProviderNodes", []);
   const aliasIndex = buildProviderAliasIndex(providerNodes, connections);
-  const isDisabled = (alias, modelId) => Array.isArray(disabledByAlias[alias]) && disabledByAlias[alias].includes(modelId);
-  const isDeleted = (alias, modelId) => Array.isArray(deletedByAlias[alias]) && deletedByAlias[alias].includes(modelId);
   const overrideFor = (providerKeys, modelId) => getOverrideEntry(modelOverrides, providerKeys, modelId);
 
   const activeConnectionByProvider = new Map();
@@ -454,10 +458,13 @@ export async function buildModelsList(kindFilter, options = {}) {
     for (const [alias, providerModels] of Object.entries(PROVIDER_MODELS)) {
       const providerId = BUILTIN_ALIAS_TO_PROVIDER_ID[alias] || alias;
       if (!providerMatchesKinds(providerId, kindFilter)) continue;
+      const providerKeys = collectProviderKeys(providerId, [alias]);
+      if (hasProviderWildcard(disabledByAlias, providerKeys) || hasProviderWildcard(deletedByAlias, providerKeys)) {
+        continue;
+      }
       for (const model of providerModels) {
         if (!kindFilter.includes(modelKind(model))) continue;
-        if (isDeleted(alias, model.id) || isDeleted(providerId, model.id)) continue;
-        if (isDisabled(alias, model.id) || isDisabled(providerId, model.id)) continue;
+        if (isModelSuppressed(disabledByAlias, deletedByAlias, providerKeys, model.id)) continue;
         models.push({
           id: `${alias}/${model.id}`,
           object: "model",
@@ -479,7 +486,8 @@ export async function buildModelsList(kindFilter, options = {}) {
 
       const modelId = String(customModel.id).trim();
       if (!modelId) continue;
-      if (isDeleted(providerAlias, modelId) || isDisabled(providerAlias, modelId)) continue;
+      const providerKeys = collectProviderKeys(providerAlias);
+      if (isModelSuppressed(disabledByAlias, deletedByAlias, providerKeys, modelId)) continue;
 
       models.push({
         id: `${providerAlias}/${modelId}`,
@@ -508,6 +516,14 @@ export async function buildModelsList(kindFilter, options = {}) {
         || getProviderAlias(providerId)
         || staticAlias
       ).trim();
+      const providerKeys = collectProviderKeys(providerId, [staticAlias, outputAlias]);
+      if (
+        hasProviderWildcard(disabledByAlias, providerKeys) ||
+        hasProviderWildcard(deletedByAlias, providerKeys)
+      ) {
+        continue;
+      }
+
       const providerModels = getRegistryProviderModels(providerId, outputAlias);
       let enabledModels = conn?.providerSpecificData?.enabledModels;
       if (providerId === "azure") {
@@ -519,64 +535,6 @@ export async function buildModelsList(kindFilter, options = {}) {
         Array.isArray(enabledModels) && enabledModels.length > 0;
       const isCompatibleProvider = isCompatibleProviderId(providerId);
       const catalogProvider = isCompatibleProvider ? outputAlias : providerId;
-
-      // Build kind lookup for static models so we can filter even when only IDs are exposed
-      const staticModelKindById = new Map(
-        providerModels.map((m) => [m.id, modelKind(m)])
-      );
-      let liveModelKindById = new Map();
-      let liveCapabilitiesById = new Map();
-
-      let rawModelIds = hasExplicitEnabledModels
-        ? Array.from(
-            new Set(
-              enabledModels.filter(
-                (modelId) => typeof modelId === "string" && modelId.trim() !== "",
-              ),
-            ),
-          )
-        : providerModels.map((model) => model.id);
-
-
-      // Config-driven live catalog override (e.g. Kiro returns dynamic
-      // -thinking/-agentic variants per account). On failure, fall back to
-      // whatever rawModelIds already holds.
-      const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
-      if (liveResolver && !hasExplicitEnabledModels) {
-        try {
-          const live = await liveResolver(conn);
-          if (live?.models?.length) {
-            rawModelIds = live.models.map((m) => m.id);
-            liveModelKindById = new Map(
-              live.models
-                .filter((m) => m?.id)
-                .map((m) => [m.id, modelKind(m)])
-            );
-            liveCapabilitiesById = new Map(
-              live.models
-                .filter((m) => m?.id && m.capabilities)
-                .map((m) => [m.id, m.capabilities])
-            );
-          }
-        } catch (err) {
-          console.log(`Live model fetch failed for ${providerId}: ${err?.message || err}`);
-        }
-      }
-
-      const modelIds = rawModelIds
-        .map((modelId) => {
-          if (modelId.startsWith(`${outputAlias}/`)) {
-            return modelId.slice(outputAlias.length + 1);
-          }
-          if (modelId.startsWith(`${staticAlias}/`)) {
-            return modelId.slice(staticAlias.length + 1);
-          }
-          if (modelId.startsWith(`${providerId}/`)) {
-            return modelId.slice(providerId.length + 1);
-          }
-          return modelId;
-        })
-        .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
 
       const customModelKindById = new Map();
       const customModelIds = customModels
@@ -619,6 +577,75 @@ export async function buildModelsList(kindFilter, options = {}) {
         })
         .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
 
+      // Build kind lookup for static models so we can filter even when only IDs are exposed
+      const staticModelKindById = new Map(
+        providerModels.map((m) => [m.id, modelKind(m)])
+      );
+      let liveModelKindById = new Map();
+      let liveCapabilitiesById = new Map();
+
+      const suppressLive = shouldSuppressLiveCatalog({
+        providerModels,
+        customModelIds,
+        aliasModelIds,
+        disabledByAlias,
+        deletedByAlias,
+        providerKeys,
+        isNoAuth: conn?.id === "noauth",
+      });
+
+      let rawModelIds = suppressLive
+        ? []
+        : hasExplicitEnabledModels
+          ? Array.from(
+              new Set(
+                enabledModels.filter(
+                  (modelId) => typeof modelId === "string" && modelId.trim() !== "",
+                ),
+              ),
+            )
+          : providerModels.map((model) => model.id);
+
+      // Config-driven live catalog override (e.g. Kiro returns dynamic
+      // -thinking/-agentic variants per account). On failure, fall back to
+      // whatever rawModelIds already holds.
+      const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
+      if (liveResolver && !hasExplicitEnabledModels && !suppressLive) {
+        try {
+          const live = await liveResolver(conn);
+          if (live?.models?.length) {
+            rawModelIds = live.models.map((m) => m.id);
+            liveModelKindById = new Map(
+              live.models
+                .filter((m) => m?.id)
+                .map((m) => [m.id, modelKind(m)])
+            );
+            liveCapabilitiesById = new Map(
+              live.models
+                .filter((m) => m?.id && m.capabilities)
+                .map((m) => [m.id, m.capabilities])
+            );
+          }
+        } catch (err) {
+          console.log(`Live model fetch failed for ${providerId}: ${err?.message || err}`);
+        }
+      }
+
+      const modelIds = rawModelIds
+        .map((modelId) => {
+          if (modelId.startsWith(`${outputAlias}/`)) {
+            return modelId.slice(outputAlias.length + 1);
+          }
+          if (modelId.startsWith(`${staticAlias}/`)) {
+            return modelId.slice(staticAlias.length + 1);
+          }
+          if (modelId.startsWith(`${providerId}/`)) {
+            return modelId.slice(providerId.length + 1);
+          }
+          return modelId;
+        })
+        .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
+
       const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
 
       for (const modelId of mergedModelIds) {
@@ -629,8 +656,7 @@ export async function buildModelsList(kindFilter, options = {}) {
         // imageToText custom models stay in the LLM list (vision-capable chat models)
         const allowAsLlm = kind === "imageToText" && kindFilter.includes(LLM_KIND);
         if (!kindFilter.includes(kind) && !allowAsLlm) continue;
-        if (isDeleted(outputAlias, modelId) || isDeleted(staticAlias, modelId) || isDeleted(providerId, modelId)) continue;
-        if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
+        if (isModelSuppressed(disabledByAlias, deletedByAlias, providerKeys, modelId)) continue;
 
         const model = {
           id: `${outputAlias}/${modelId}`,
@@ -682,7 +708,11 @@ export async function buildModelsList(kindFilter, options = {}) {
 
       // Web search/fetch — provider IS the model, expose as {alias}/search and/or {alias}/fetch with explicit kind
       const providerInfo = AI_PROVIDERS[providerId];
-      if (kindFilter.includes("webSearch") && providerInfo?.searchConfig) {
+      if (
+        kindFilter.includes("webSearch") &&
+        providerInfo?.searchConfig &&
+        !isModelSuppressed(disabledByAlias, deletedByAlias, providerKeys, "search")
+      ) {
         models.push({
           id: `${outputAlias}/search`,
           object: "model",
@@ -690,7 +720,11 @@ export async function buildModelsList(kindFilter, options = {}) {
           owned_by: outputAlias,
         });
       }
-      if (kindFilter.includes("webFetch") && providerInfo?.fetchConfig) {
+      if (
+        kindFilter.includes("webFetch") &&
+        providerInfo?.fetchConfig &&
+        !isModelSuppressed(disabledByAlias, deletedByAlias, providerKeys, "fetch")
+      ) {
         models.push({
           id: `${outputAlias}/fetch`,
           object: "model",

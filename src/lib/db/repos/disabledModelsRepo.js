@@ -42,7 +42,7 @@ export async function enableModels(providerAlias, ids) {
     }
     const row = db.get(`SELECT value FROM kv WHERE scope = ? AND key = ?`, [SCOPE, providerAlias]);
     const current = row ? (parseJson(row.value, []) || []) : [];
-    const removeSet = new Set(ids);
+    const removeSet = new Set([...ids, "*"]);
     const next = current.filter((id) => !removeSet.has(id));
     if (next.length === 0) {
       db.run(`DELETE FROM kv WHERE scope = ? AND key = ?`, [SCOPE, providerAlias]);

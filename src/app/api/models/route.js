@@ -3,6 +3,7 @@ import * as modelsDb from "@/models";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { getDeletedModels } from "@/lib/deletedModelsDb";
 import { getModelOverrides } from "@/lib/modelOverridesDb";
+import { collectProviderKeys, isModelSuppressed } from "@/lib/modelVisibility";
 import { AI_MODELS } from "@/shared/constants/config";
 import { getProviderAlias, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
@@ -30,13 +31,7 @@ export async function GET() {
     const aliasIndex = buildProviderAliasIndex(providerNodes, connections);
 
     const models = AI_MODELS
-      .filter((m) => {
-        const alias = getProviderAlias(m.provider) || m.provider;
-        const delList = deleted[alias] || deleted[m.provider] || [];
-        if (delList.includes(m.model)) return false;
-        const list = disabled[alias] || disabled[m.provider] || [];
-        return !list.includes(m.model);
-      })
+      .filter((m) => !isModelSuppressed(disabled, deleted, collectProviderKeys(m.provider), m.model))
       .map((m) => {
         const fullModel = `${m.provider}/${m.model}`;
         const providerAlias = getProviderAlias(m.provider) || m.provider;
@@ -77,8 +72,8 @@ export async function GET() {
     const seenRouted = new Set(models.map((m) => m.routedModel));
     const customModels = (await getCustomModels()).filter((m) => {
       if (!m?.id || (m.kind || m.type || "llm") !== "llm") return false;
-      const list = disabled[m.providerAlias] || [];
-      if (list.includes(m.id)) return false;
+      const keys = collectProviderKeys(m.providerAlias);
+      if (isModelSuppressed(disabled, deleted, keys, m.id)) return false;
       if (seenRouted.has(`${m.providerAlias}/${m.id}`)) return false;
       return !seenFull.has(`${m.providerAlias}/${m.id}`);
     });
