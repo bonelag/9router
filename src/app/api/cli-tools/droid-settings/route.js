@@ -1,34 +1,22 @@
 "use server";
 
 import { NextResponse } from "next/server";
-import { exec } from "child_process";
-import { promisify } from "util";
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
 
-const execAsync = promisify(exec);
-
 const getDroidDir = () => path.join(os.homedir(), ".factory");
 const getDroidSettingsPath = () => path.join(getDroidDir(), "settings.json");
 
-// Check if droid CLI is installed (via which/where or config file exists)
+// Check if droid CLI is installed (via PATH lookup or config file exists)
 const checkDroidInstalled = async () => {
+  if (await findExecutableInPath("droid")) return true;
   try {
-    const isWindows = os.platform() === "win32";
-    const command = isWindows ? "where droid" : "which droid";
-    const env = isWindows
-      ? { ...process.env, PATH: `${process.env.APPDATA}\\npm;${process.env.PATH}` }
-      : process.env;
-    await execAsync(command, { windowsHide: true, env });
+    await fs.access(getDroidSettingsPath());
     return true;
   } catch {
-    try {
-      await fs.access(getDroidSettingsPath());
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 };
 
@@ -83,6 +71,7 @@ export async function GET() {
 // Accepts either `model` (string, legacy single-model) or `models` (array of strings, multi-model)
 // Also accepts `activeModel` to set which model is active/primary
 export async function POST(request) {
+  invalidateCliStatusesCache();
   try {
     const { baseUrl, apiKey, model, models, activeModel } = await request.json();
     
@@ -173,6 +162,7 @@ export async function POST(request) {
 
 // DELETE - Remove 9Router customModels only (keep other settings)
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     const settingsPath = getDroidSettingsPath();
 

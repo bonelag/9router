@@ -7,7 +7,10 @@ import fs from "fs/promises";
 import path from "path";
 import os from "os";
 
+import { findExecutableInPath } from "@/lib/cliTools/executableLookup";
+
 const execAsync = promisify(exec);
+let devinVersionCache = { value: undefined, expiresAt: 0 };
 
 // Mirror the executor's resolveDevinBin discovery so the dashboard's status
 // matches what the runtime actually spawns.
@@ -36,13 +39,9 @@ const candidateDevinPaths = () => {
 
 const checkDevinInstalled = async () => {
   // 1. PATH lookup
-  try {
-    const isWindows = os.platform() === "win32";
-    const command = isWindows ? "where devin" : "which devin";
-    await execAsync(command, { windowsHide: true });
+  const foundPath = await findExecutableInPath("devin");
+  if (foundPath) {
     return { installed: true, source: "path" };
-  } catch {
-    // fall through to filesystem probes
   }
   // 2. Known installer paths
   for (const candidate of candidateDevinPaths()) {
@@ -55,10 +54,16 @@ const checkDevinInstalled = async () => {
 };
 
 const readDevinVersion = async () => {
+  if (devinVersionCache.expiresAt > Date.now()) {
+    return devinVersionCache.value;
+  }
   try {
-    const { stdout } = await execAsync("devin --version", { windowsHide: true });
-    return stdout.trim().split("\n")[0] || null;
+    const { stdout } = await execAsync("devin --version", { windowsHide: true, timeout: 1500 });
+    const ver = stdout.trim().split("\n")[0] || null;
+    devinVersionCache = { value: ver, expiresAt: Date.now() + 5 * 60 * 1000 };
+    return ver;
   } catch {
+    devinVersionCache = { value: null, expiresAt: Date.now() + 30 * 1000 };
     return null;
   }
 };

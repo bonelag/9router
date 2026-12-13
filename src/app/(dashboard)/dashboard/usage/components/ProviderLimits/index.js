@@ -47,6 +47,9 @@ import AutoPingScheduleModal from "@/app/(dashboard)/dashboard/providers/[id]/Au
 import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
 import { USAGE_SUPPORTED_PROVIDERS, AI_PROVIDERS } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
+import useSettingsStore from "@/store/settingsStore";
+import { useNotificationStore } from "@/store/notificationStore";
+import { getCached, setCached, fetchJsonCached } from "@/shared/utils/clientCache";
 
 // Maps the stored providerSpecificData.authMethod to a human label for Kiro.
 // Values come from the Kiro connect flows: builder-id/idc (device code),
@@ -157,23 +160,29 @@ function formatTimeRemaining(value) {
 
 export default function ProviderLimits() {
   const { copied, copy } = useCopyToClipboard();
+  const notify = useNotificationStore();
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
+  const cachedProxyPools = getCached("/api/proxy-pools?isActive=true");
+  const cachedSettings = useSettingsStore.getState().settings;
   const [connections, setConnections] = useState([]);
   const [quotaData, setQuotaData] = useState({});
   const [loading, setLoading] = useState({});
   const [errors, setErrors] = useState({});
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [autoPingConfigs, setAutoPingConfigs] = useState({ claude: {}, codex: {} });
+  const [autoPingConfigs, setAutoPingConfigs] = useState(() => ({
+    claude: cachedSettings?.claudeAutoPing || {},
+    codex: cachedSettings?.codexAutoPing || {},
+  }));
   const [scheduleConnection, setScheduleConnection] = useState(null);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [hasHydratedAutoRefresh, setHasHydratedAutoRefresh] = useState(false);
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [countdown, setCountdown] = useState(60);
   const [connectionsLoading, setConnectionsLoading] = useState(true);
-  const [deletingId, setDeletingId] = useState(null);
-  const [togglingId, setTogglingId] = useState(null);
+  const [deletingId] = useState(null);
+  const [togglingId] = useState(null);
   const [resettingLimitId, setResettingLimitId] = useState(null);
   const [resetConfirmState, setResetConfirmState] = useState(null);
   const [resetCreditsState, setResetCreditsState] = useState(null);
@@ -187,7 +196,7 @@ export default function ProviderLimits() {
   const [selectedConnection, setSelectedConnection] = useState(null);
   const [jsonModalConnection, setJsonModalConnection] = useState(null);
   const [isLocalhost, setIsLocalhost] = useState(false);
-  const [proxyPools, setProxyPools] = useState([]);
+  const [proxyPools, setProxyPools] = useState(() => cachedProxyPools?.proxyPools || []);
   // Initialize providerFilter from URL ?provider= param so the page
   // can be bookmarked / deep-linked to a specific provider (#4217).
   const [providerFilter, _setProviderFilter] = useState(
@@ -211,7 +220,7 @@ export default function ProviderLimits() {
   const [providerOptions, setProviderOptions] = useState([]);
   const [accountFilter, setAccountFilter] = useState("all");
   const [quotaSortMode, setQuotaSortMode] = useState("default");
-  const [quotaVisibility, setQuotaVisibility] = useState({});
+  const [quotaVisibility, setQuotaVisibility] = useState(() => cachedSettings?.quotaVisibility || {});
   const [expiringFirst, setExpiringFirst] = useState(false);
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const [bulkToggling, setBulkToggling] = useState(false);
@@ -425,75 +434,81 @@ export default function ProviderLimits() {
   const handleDeleteConnection = useCallback(
     async (id) => {
       if (!confirm("Delete this connection?")) return;
-      setDeletingId(id);
+      const prevConnections = connections;
+      const prevQuotaData = quotaData;
+      const prevProvidersCache = getCached("/api/providers");
+      setConnections((prev) => prev.filter((c) => c.id !== id));
+      setQuotaData((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setLoading((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setCached("/api/providers", (prev) =>
+        prev?.connections ? { ...prev, connections: prev.connections.filter((c) => c.id !== id) } : prev
+      );
+
+      if (typeof window !== "undefined") {
+        try {
+          const cache = getQuotaCache();
+          if (cache[id]) {
+            delete cache[id];
+            window.localStorage.setItem(QUOTA_CACHE_KEY, JSON.stringify(cache));
+          }
+        } catch (e) {
+          console.error("Error deleting cache entry:", e);
+        }
+      }
+
       try {
         const res = await fetch(`/api/providers/${id}`, { method: "DELETE" });
-        if (res.ok) {
-          setQuotaData((prev) => {
-            const next = { ...prev };
-            delete next[id];
-            return next;
-          });
-          setLoading((prev) => {
-            const next = { ...prev };
-            delete next[id];
-            return next;
-          });
-          setErrors((prev) => {
-            const next = { ...prev };
-            delete next[id];
-            return next;
-          });
-
-          if (typeof window !== "undefined") {
-            try {
-              const cache = getQuotaCache();
-              if (cache[id]) {
-                delete cache[id];
-                window.localStorage.setItem(
-                  QUOTA_CACHE_KEY,
-                  JSON.stringify(cache),
-                );
-              }
-            } catch (e) {
-              console.error("Error deleting cache entry:", e);
-            }
-          }
-
-          await reconcileConnectionsPage(fetchConnections, page);
-        }
+        if (!res.ok) throw new Error("Failed to delete connection");
+        reconcileConnectionsPage(fetchConnections, page).catch(() => {});
       } catch (error) {
         console.error("Error deleting connection:", error);
-      } finally {
-        setDeletingId(null);
+        setConnections(prevConnections);
+        setQuotaData(prevQuotaData);
+        if (prevProvidersCache) setCached("/api/providers", prevProvidersCache);
+        notify.error("Failed to delete connection");
       }
     },
-    [fetchConnections, page],
+    [connections, quotaData, fetchConnections, page, notify],
   );
 
   const handleToggleConnectionActive = useCallback(
     async (id, isActive) => {
-      setTogglingId(id);
+      const prevConnections = connections;
+      setConnections((prev) => prev.map((c) => (c.id === id ? { ...c, isActive } : c)));
+      setCached("/api/providers", (prev) =>
+        prev?.connections ? { ...prev, connections: prev.connections.map((c) => (c.id === id ? { ...c, isActive } : c)) } : prev
+      );
       try {
         const res = await fetch(`/api/providers/${id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ isActive }),
         });
-        if (res.ok) {
-          setQuotaData((prev) => {
-            const next = { ...prev };
-            return next;
-          });
-          await reconcileConnectionsPage(fetchConnections, page);
-        }
+        if (!res.ok) throw new Error("Failed to update connection status");
+        reconcileConnectionsPage(fetchConnections, page).catch(() => {});
       } catch (error) {
         console.error("Error updating connection status:", error);
-      } finally {
-        setTogglingId(null);
+        setConnections(prevConnections);
+        setCached("/api/providers", (prev) =>
+          prev?.connections ? { ...prev, connections: prevConnections } : prev
+        );
+        notify.error("Failed to update connection status");
       }
     },
-    [fetchConnections, page],
+    [connections, fetchConnections, page, notify],
   );
 
   const handleUpdateConnection = useCallback(
@@ -524,8 +539,7 @@ export default function ProviderLimits() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/proxy-pools?isActive=true", { cache: "no-store" })
-      .then((res) => res.json())
+    fetchJsonCached("/api/proxy-pools?isActive=true", { force: true, fetchOptions: { cache: "no-store" } })
       .then((data) => {
         if (!cancelled && data?.proxyPools) {
           setProxyPools(data.proxyPools);
@@ -613,9 +627,9 @@ export default function ProviderLimits() {
 
   // Load auto-ping per-connection configs
   useEffect(() => {
-    fetch("/api/settings", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : {}))
+    useSettingsStore.getState().fetchSettings()
       .then((s) => {
+        if (!s) return;
         setAutoPingConfigs({
           claude: s?.claudeAutoPing || {},
           codex: s?.codexAutoPing || {},
@@ -640,18 +654,19 @@ export default function ProviderLimits() {
     setAutoPingConfigs(nextConfigs);
 
     try {
-      const r = await fetch("/api/settings", { cache: "no-store" });
-      const s = r.ok ? await r.json() : {};
+      const store = useSettingsStore.getState();
+      const s = store.settings || (await store.fetchSettings()) || {};
       const fullCfg = {
         ...(s[settingsKey] || {}),
         connections: nextProviderCfg.connections,
         schedules: nextProviderCfg.schedules,
       };
-      await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [settingsKey]: fullCfg }),
-      });
+      const prevStore = store.setLocalSettings({ [settingsKey]: fullCfg });
+      const updated = await store.patchSettings({ [settingsKey]: fullCfg });
+      if (!updated) {
+        if (prevStore) store.setLocalSettings(prevStore);
+        setAutoPingConfigs(previous);
+      }
     } catch {
       setAutoPingConfigs(previous);
     }
@@ -659,16 +674,15 @@ export default function ProviderLimits() {
 
   const updateQuotaVisibility = useCallback(async (nextVisibility, previousVisibility) => {
     setQuotaVisibility(nextVisibility);
+    const store = useSettingsStore.getState();
+    const prevStore = store.setLocalSettings({ quotaVisibility: nextVisibility });
     try {
-      const response = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quotaVisibility: nextVisibility }),
-      });
-      if (!response.ok) throw new Error("Failed to update quota visibility");
+      const updated = await store.patchSettings({ quotaVisibility: nextVisibility });
+      if (!updated) throw new Error("Failed to update quota visibility");
     } catch (error) {
       console.error("Error updating quota visibility:", error);
       setQuotaVisibility(previousVisibility);
+      if (prevStore) store.setLocalSettings(prevStore);
     }
   }, []);
 

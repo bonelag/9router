@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, Fragment } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from "react";
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
 import Badge from "@/shared/components/Badge";
@@ -29,8 +29,8 @@ SortIcon.propTypes = {
 };
 
 const CELL = "px-3 py-2.5";
-const FIXED_COL_WIDTHS = { provider: 12, requests: 9, lastUsed: 10 };
-const VALUE_COL_WIDTH = 10;
+const FIXED_COL_WIDTHS = { provider: 11, requests: 8, avgSpeed: 9, lastUsed: 9 };
+const VALUE_COL_WIDTH = 9;
 
 /**
  * Render 3 token or cost cells based on viewMode
@@ -113,19 +113,28 @@ export default function UsageTable({
   emptyMessage,
 }) {
   const [expanded, setExpanded] = useState(new Set());
+  const hydratedStorageKeyRef = useRef(null);
 
   // Load expanded state from localStorage
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) setExpanded(new Set(JSON.parse(saved)));
-    } catch (e) {
-      console.error(`Failed to load ${storageKey}:`, e);
-    }
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      try {
+        const saved = localStorage.getItem(storageKey);
+        hydratedStorageKeyRef.current = storageKey;
+        if (saved) setExpanded(new Set(JSON.parse(saved)));
+      } catch (e) {
+        hydratedStorageKeyRef.current = storageKey;
+        console.error(`Failed to load ${storageKey}:`, e);
+      }
+    });
+    return () => { cancelled = true; };
   }, [storageKey]);
 
   // Save expanded state to localStorage
   useEffect(() => {
+    if (hydratedStorageKeyRef.current !== storageKey) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify([...expanded]));
     } catch (e) {

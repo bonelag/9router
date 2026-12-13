@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import PropTypes from "prop-types";
 import { Card, Button, Input, Modal, CardSkeleton, Toggle, ConfirmModal } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
@@ -14,6 +14,8 @@ import {
 } from "./endpointConstants";
 import { clientPingUrl, clientPingAny } from "./endpointPing";
 import useSettingsStore from "@/store/settingsStore";
+import { useNotificationStore } from "@/store/notificationStore";
+import { getCached, setCached, fetchJsonCached } from "@/shared/utils/clientCache";
 import EndpointRow from "./components/EndpointRow";
 import StatusAlert from "./components/StatusAlert";
 import Tooltip from "./components/Tooltip";
@@ -22,9 +24,20 @@ import KeyAccessControls from "./components/KeyAccessControls";
 import KeyLimitFields, { limitFormFromKey, limitFormError, limitPayloadFromForm } from "./components/KeyLimitFields";
 import { KeyLimitBadge, KeyLimitMeter } from "./components/KeyLimitStatus";
 import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
+const emptySubscribe = () => () => {};
+const getIsRemoteHostSnapshot = () =>
+  typeof window !== "undefined" && !["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
+const getBaseUrlSnapshot = () =>
+  typeof window !== "undefined" ? `${window.location.origin}/v1` : "/v1";
+
 export default function APIPageClient({ machineId }) {
-  const [keys, setKeys] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const cachedKeysData = getCached("/api/keys");
+  const cachedSettings = useSettingsStore.getState().settings;
+  const cachedTunnelStatus = getCached("/api/tunnel/status");
+  const notify = useNotificationStore();
+
+  const [keys, setKeys] = useState(() => cachedKeysData?.keys || []);
+  const [loading, setLoading] = useState(() => !cachedKeysData);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
   const [newKeyLimits, setNewKeyLimits] = useState(() => limitFormFromKey(null));
@@ -37,17 +50,17 @@ export default function APIPageClient({ machineId }) {
   const [editError, setEditError] = useState("");
   const [editLimits, setEditLimits] = useState(() => limitFormFromKey(null));
 
-  const [requireApiKey, setRequireApiKey] = useState(false);
-  const [requireLogin, setRequireLogin] = useState(true);
-  const [hasPassword, setHasPassword] = useState(true);
- const [tunnelDashboardAccess, setTunnelDashboardAccess] = useState(false);
+  const [requireApiKey, setRequireApiKey] = useState(() => cachedSettings?.requireApiKey || false);
+  const [requireLogin, setRequireLogin] = useState(() => cachedSettings ? cachedSettings.requireLogin !== false : true);
+  const [hasPassword, setHasPassword] = useState(() => cachedSettings ? (cachedSettings.hasPassword || false) : true);
+ const [tunnelDashboardAccess, setTunnelDashboardAccess] = useState(() => cachedSettings?.tunnelDashboardAccess || false);
 
  // Cloudflare Tunnel state
-  const [tunnelChecking, setTunnelChecking] = useState(true);
-  const [tunnelEnabled, setTunnelEnabled] = useState(false);
+  const [tunnelChecking, setTunnelChecking] = useState(() => !cachedTunnelStatus);
+  const [tunnelEnabled, setTunnelEnabled] = useState(() => !!(cachedTunnelStatus?.tunnel?.settingsEnabled ?? cachedTunnelStatus?.tunnel?.enabled));
   const [tunnelReachable, setTunnelReachable] = useState(false);
-  const [tunnelUrl, setTunnelUrl] = useState("");
-  const [tunnelPublicUrl, setTunnelPublicUrl] = useState("");
+  const [tunnelUrl, setTunnelUrl] = useState(() => cachedTunnelStatus?.tunnel?.tunnelUrl || "");
+  const [tunnelPublicUrl, setTunnelPublicUrl] = useState(() => cachedTunnelStatus?.tunnel?.publicUrl || "");
   const [tunnelLoading, setTunnelLoading] = useState(false);
   const [tunnelProgress, setTunnelProgress] = useState("");
   const [tunnelStatus, setTunnelStatus] = useState(null);
@@ -55,9 +68,9 @@ export default function APIPageClient({ machineId }) {
   const [showDisableTunnelModal, setShowDisableTunnelModal] = useState(false);
 
   // Tailscale state
-  const [tsEnabled, setTsEnabled] = useState(false);
+  const [tsEnabled, setTsEnabled] = useState(() => !!(cachedTunnelStatus?.tailscale?.settingsEnabled ?? cachedTunnelStatus?.tailscale?.enabled));
   const [tsReachable, setTsReachable] = useState(false);
-  const [tsUrl, setTsUrl] = useState("");
+  const [tsUrl, setTsUrl] = useState(() => cachedTunnelStatus?.tailscale?.tunnelUrl || "");
   const [tsLoading, setTsLoading] = useState(false);
   const [tsProgress, setTsProgress] = useState("");
   const [tsStatus, setTsStatus] = useState(null);
@@ -90,11 +103,7 @@ export default function APIPageClient({ machineId }) {
   const [visibleKeys, setVisibleKeys] = useState(new Set());
 
   // Client-side local/remote detection (UI hint only, not a security gate)
-  const [isRemoteHost, setIsRemoteHost] = useState(false);
-  useEffect(() => {
-    if (typeof window !== "undefined")
-      setIsRemoteHost(!["localhost", "127.0.0.1", "::1"].includes(window.location.hostname));
-  }, []);
+  const isRemoteHost = useSyncExternalStore(emptySubscribe, getIsRemoteHostSnapshot, () => false);
 
   const { copied, copy } = useCopyToClipboard();
 
@@ -104,15 +113,115 @@ export default function APIPageClient({ machineId }) {
     ? "Enable \"Require login\" and set a custom password before activating the tunnel."
     : "Change the default dashboard password before activating the tunnel.";
 
+  // Client-side reachable only (server no longer probes; watchdog handles backend health).
+  // Miss-debounce: only flip to false after N consecutive misses.
+  const updateReachable = useCallback((_unused, clientRef, missRef, setter, everRef, everSetter) => {
+    const reachable = clientRef.current;
+    if (reachable) {
+      missRef.current = 0;
+      setter(true);
+      if (!everRef.current) {
+        everRef.current = true;
+        everSetter(true);
+      }
+    } else {
+      missRef.current += 1;
+      if (missRef.current >= REACHABLE_MISS_THRESHOLD) setter(false);
+    }
+  }, []);
+
+  // Trust user intent (settingsEnabled): UI stays "enabled" while watchdog restarts process
+  const syncTunnelStatus = useCallback(async () => {
+    try {
+      const statusRes = await fetch("/api/tunnel/status", { cache: "no-store" });
+      if (!statusRes.ok) return;
+      const data = await statusRes.json();
+      const tEnabled = data.tunnel?.settingsEnabled ?? data.tunnel?.enabled ?? false;
+      const tUrl = data.tunnel?.tunnelUrl || "";
+      setTunnelUrl(tUrl);
+      setTunnelPublicUrl(data.tunnel?.publicUrl || "");
+      setTunnelEnabled(tEnabled);
+      updateReachable(null, tunnelClientReachableRef, tunnelMissRef, setTunnelReachable, tunnelEverReachableRef, setTunnelEverReachable);
+
+      const tsEn = data.tailscale?.settingsEnabled ?? data.tailscale?.enabled ?? false;
+      const tsUrlVal = data.tailscale?.tunnelUrl || "";
+      setTsUrl(tsUrlVal);
+      setTsEnabled(tsEn);
+      updateReachable(null, tsClientReachableRef, tsMissRef, setTsReachable, tsEverReachableRef, setTsEverReachable);
+    } catch { /* ignore poll errors */ }
+  }, [updateReachable]);
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const [settingsData, statusData] = await Promise.all([
+        useSettingsStore.getState().fetchSettings(),
+        fetchJsonCached("/api/tunnel/status", { force: true, fetchOptions: { cache: "no-store" } }).catch(() => null),
+      ]);
+      if (settingsData) {
+        setRequireApiKey(settingsData.requireApiKey || false);
+        setRequireLogin(settingsData.requireLogin !== false);
+        setHasPassword(settingsData.hasPassword || false);
+        setTunnelDashboardAccess(settingsData.tunnelDashboardAccess || false);
+      }
+      if (statusData) {
+        const tEnabled = statusData.tunnel?.settingsEnabled ?? statusData.tunnel?.enabled ?? false;
+        const tUrl = statusData.tunnel?.tunnelUrl || "";
+        setTunnelUrl(tUrl);
+        setTunnelPublicUrl(statusData.tunnel?.publicUrl || "");
+        setTunnelEnabled(tEnabled);
+        updateReachable(null, tunnelClientReachableRef, tunnelMissRef, setTunnelReachable, tunnelEverReachableRef, setTunnelEverReachable);
+
+        const tsEn = statusData.tailscale?.settingsEnabled ?? statusData.tailscale?.enabled ?? false;
+        const tsUrlVal = statusData.tailscale?.tunnelUrl || "";
+        setTsUrl(tsUrlVal);
+        setTsEnabled(tsEn);
+        updateReachable(null, tsClientReachableRef, tsMissRef, setTsReachable, tsEverReachableRef, setTsEverReachable);
+      }
+    } catch (error) {
+      console.log("Error loading settings:", error);
+    } finally {
+      setTunnelChecking(false);
+    }
+  }, [updateReachable]);
+
+  const fetchData = useCallback(async () => {
+    try {
+      const fetchKeys = async () => {
+        const data = await fetchJsonCached("/api/keys", { force: true });
+        return data?.keys || [];
+      };
+
+      let existing = await fetchKeys();
+      // Auto-provision a default key for first-time users so the endpoint works out of the box.
+      if (existing.length === 0) {
+        try {
+          const createRes = await fetch("/api/keys", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: "Default Key" }),
+          });
+          if (createRes.ok) existing = await fetchKeys();
+        } catch { /* fall through to empty render */ }
+      }
+      setCached("/api/keys", { keys: existing });
+      setKeys(existing);
+    } catch (error) {
+      console.log("Error fetching data:", error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   // Auto-scroll install log
   useEffect(() => {
     if (tsLogRef.current) tsLogRef.current.scrollTop = tsLogRef.current.scrollHeight;
   }, [tsInstallLog]);
 
   useEffect(() => {
-    fetchData();
-    loadSettings();
-  }, []);
+    void (async () => {
+      await Promise.all([fetchData(), loadSettings()]);
+    })();
+  }, [fetchData, loadSettings]);
 
   // Status poll: only while degraded (not yet reachable). Stop once healthy to avoid spam.
   // Visibility re-check: refresh once when tab becomes visible.
@@ -130,7 +239,7 @@ export default function APIPageClient({ machineId }) {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [tunnelEnabled, tsEnabled, tunnelReachable, tsReachable]);
+  }, [tunnelEnabled, tsEnabled, tunnelReachable, tsReachable, syncTunnelStatus]);
 
   // Browser-side periodic ping: probes tunnel/tailscale URLs directly so UI stays
   // "reachable" even when backend DNS (1.1.1.1) hiccups on *.ts.net or *.trycloudflare.com.
@@ -165,127 +274,45 @@ export default function APIPageClient({ machineId }) {
     return () => clearInterval(id);
   }, [tunnelEnabled, tunnelUrl, tunnelPublicUrl, tsEnabled, tsUrl, tunnelReachable, tsReachable]);
 
-  // Client-side reachable only (server no longer probes; watchdog handles backend health).
-  // Miss-debounce: only flip to false after N consecutive misses.
-  const updateReachable = useCallback((_unused, clientRef, missRef, setter, everRef, everSetter) => {
-    const reachable = clientRef.current;
-    if (reachable) {
-      missRef.current = 0;
-      setter(true);
-      if (!everRef.current) {
-        everRef.current = true;
-        everSetter(true);
-      }
-    } else {
-      missRef.current += 1;
-      if (missRef.current >= REACHABLE_MISS_THRESHOLD) setter(false);
-    }
-  }, []);
-
-  // Trust user intent (settingsEnabled): UI stays "enabled" while watchdog restarts process
-  const syncTunnelStatus = async () => {
-    try {
-      const statusRes = await fetch("/api/tunnel/status", { cache: "no-store" });
-      if (!statusRes.ok) return;
-      const data = await statusRes.json();
-      const tEnabled = data.tunnel?.settingsEnabled ?? data.tunnel?.enabled ?? false;
-      const tUrl = data.tunnel?.tunnelUrl || "";
-      setTunnelUrl(tUrl);
-      setTunnelPublicUrl(data.tunnel?.publicUrl || "");
-      setTunnelEnabled(tEnabled);
-      updateReachable(null, tunnelClientReachableRef, tunnelMissRef, setTunnelReachable, tunnelEverReachableRef, setTunnelEverReachable);
-
-      const tsEn = data.tailscale?.settingsEnabled ?? data.tailscale?.enabled ?? false;
-      const tsUrlVal = data.tailscale?.tunnelUrl || "";
-      setTsUrl(tsUrlVal);
-      setTsEnabled(tsEn);
-      updateReachable(null, tsClientReachableRef, tsMissRef, setTsReachable, tsEverReachableRef, setTsEverReachable);
-    } catch { /* ignore poll errors */ }
-  };
-
-  const loadSettings = async () => {
-    setTunnelChecking(true);
-    try {
-      const [settingsData, statusRes] = await Promise.all([
-        useSettingsStore.getState().fetchSettings(),
-        fetch("/api/tunnel/status", { cache: "no-store" })
-      ]);
-      if (settingsData) {
-        setRequireApiKey(settingsData.requireApiKey || false);
-        setRequireLogin(settingsData.requireLogin !== false);
-        setHasPassword(settingsData.hasPassword || false);
-        setTunnelDashboardAccess(settingsData.tunnelDashboardAccess || false);
-      }
-      if (statusRes.ok) {
-        const data = await statusRes.json();
-        const tEnabled = data.tunnel?.settingsEnabled ?? data.tunnel?.enabled ?? false;
-        const tUrl = data.tunnel?.tunnelUrl || "";
-        setTunnelUrl(tUrl);
-        setTunnelPublicUrl(data.tunnel?.publicUrl || "");
-        setTunnelEnabled(tEnabled);
-        updateReachable(null, tunnelClientReachableRef, tunnelMissRef, setTunnelReachable, tunnelEverReachableRef, setTunnelEverReachable);
-
-        const tsEn = data.tailscale?.settingsEnabled ?? data.tailscale?.enabled ?? false;
-        const tsUrlVal = data.tailscale?.tunnelUrl || "";
-        setTsUrl(tsUrlVal);
-        setTsEnabled(tsEn);
-        updateReachable(null, tsClientReachableRef, tsMissRef, setTsReachable, tsEverReachableRef, setTsEverReachable);
-      }
-    } catch (error) {
-      console.log("Error loading settings:", error);
-    } finally {
-      setTunnelChecking(false);
-    }
-  };
-
   const handleTunnelDashboardAccess = async (value) => {
+    const prev = tunnelDashboardAccess;
+    setTunnelDashboardAccess(value);
+    const prevStore = useSettingsStore.getState().setLocalSettings({ tunnelDashboardAccess: value });
     try {
       const updated = await useSettingsStore.getState().patchSettings({ tunnelDashboardAccess: value });
-      if (updated) setTunnelDashboardAccess(value);
+      if (!updated) {
+        setTunnelDashboardAccess(prev);
+        if (prevStore) useSettingsStore.getState().setLocalSettings(prevStore);
+        notify.error("Failed to update setting");
+      }
     } catch (error) {
+      setTunnelDashboardAccess(prev);
+      if (prevStore) useSettingsStore.getState().setLocalSettings(prevStore);
+      notify.error("Failed to update setting");
       console.log("Error updating tunnelDashboardAccess:", error);
     }
   };
 
   const handleRequireApiKey = async (value) => {
+    const prev = requireApiKey;
+    setRequireApiKey(value);
+    const prevStore = useSettingsStore.getState().setLocalSettings({ requireApiKey: value });
     try {
       const updated = await useSettingsStore.getState().patchSettings({ requireApiKey: value });
-      if (updated) setRequireApiKey(value);
+      if (!updated) {
+        setRequireApiKey(prev);
+        if (prevStore) useSettingsStore.getState().setLocalSettings(prevStore);
+        notify.error("Failed to update API key requirement");
+      }
     } catch (error) {
+      setRequireApiKey(prev);
+      if (prevStore) useSettingsStore.getState().setLocalSettings(prevStore);
+      notify.error("Failed to update API key requirement");
       console.log("Error updating requireApiKey:", error);
     }
   };
 
-  const fetchData = async () => {
-    try {
-      const fetchKeys = async () => {
-        const res = await fetch("/api/keys");
-        if (!res.ok) return [];
-        const data = await res.json();
-        return data.keys || [];
-      };
-
-      let existing = await fetchKeys();
-      // Auto-provision a default key for first-time users so the endpoint works out of the box.
-      if (existing.length === 0) {
-        try {
-          const createRes = await fetch("/api/keys", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: "Default Key" }),
-          });
-          if (createRes.ok) existing = await fetchKeys();
-        } catch { /* fall through to empty render */ }
-      }
-      setKeys(existing);
-    } catch (error) {
-      console.log("Error fetching data:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // u2500u2500u2500 Cloudflare Tunnel handlers
+  // --- Cloudflare Tunnel handlers
   // Ping tunnel health until reachable. Race multiple URLs (shortlink + direct) — 1 OK is enough.
   const pingTunnelHealth = async (...urls) => {
     setTunnelLoading(true);
@@ -637,18 +664,38 @@ export default function APIPageClient({ machineId }) {
     const invalid = limitFormError(newKeyLimits);
     if (invalid) return setCreateError(invalid);
 
+    const payload = { name: newKeyName.trim(), ...limitPayloadFromForm(newKeyLimits) };
     try {
       const res = await fetch("/api/keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newKeyName, ...limitPayloadFromForm(newKeyLimits) }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
 
       if (res.ok) {
+        const optimisticKey = {
+          id: data.id,
+          key: data.key,
+          name: data.name,
+          machineId: data.machineId,
+          isActive: true,
+          note: "",
+          access: { restricted: false, allow: [] },
+          limit: payload.limit ?? null,
+          expiresAt: payload.expiresAt ?? null,
+          limitStatus: null,
+          createdAt: new Date().toISOString(),
+        };
+        setKeys((prev) => {
+          const next = [...prev, optimisticKey];
+          setCached("/api/keys", { keys: next });
+          return next;
+        });
         setCreatedKey(data.key);
-        await fetchData();
         closeAddModal();
+        // Background sync so server ordering and limitStatus hydrate without blocking UI
+        fetchData();
       } else {
         setCreateError(data.error || "Failed to create key");
       }
@@ -664,40 +711,56 @@ export default function APIPageClient({ machineId }) {
       message: "Delete this API key?",
       onConfirm: async () => {
         setConfirmState(null);
+        const prevKeysSnapshot = keys;
+        const nextKeys = prevKeysSnapshot.filter((k) => k.id !== id);
+        setKeys(nextKeys);
+        setCached("/api/keys", { keys: nextKeys });
+        setVisibleKeys(prev => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
         try {
           const res = await fetch(`/api/keys/${id}`, { method: "DELETE" });
-          if (res.ok) {
-            setKeys(keys.filter((k) => k.id !== id));
-            setVisibleKeys(prev => {
-              const next = new Set(prev);
-              next.delete(id);
-              return next;
-            });
+          if (!res.ok) {
+            throw new Error("Failed to delete key");
           }
         } catch (error) {
           console.log("Error deleting key:", error);
+          setKeys(prevKeysSnapshot);
+          setCached("/api/keys", { keys: prevKeysSnapshot });
+          notify.error("Failed to delete API key");
         }
       }
     });
   };
 
   const handleToggleKey = async (id, isActive) => {
+    const prevKeysSnapshot = keys;
+    const nextKeys = prevKeysSnapshot.map((k) => (k.id === id ? { ...k, isActive } : k));
+    setKeys(nextKeys);
+    setCached("/api/keys", { keys: nextKeys });
     try {
       const res = await fetch(`/api/keys/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isActive }),
       });
-      if (res.ok) {
-        setKeys(prev => prev.map(k => k.id === id ? { ...k, isActive } : k));
-      }
+      if (!res.ok) throw new Error("Failed to toggle key");
     } catch (error) {
       console.log("Error toggling key:", error);
+      setKeys(prevKeysSnapshot);
+      setCached("/api/keys", { keys: prevKeysSnapshot });
+      notify.error("Failed to update key state");
     }
   };
 
   // Save a key's access (restricted flag + allow list).
   const handleUpdateKeyAccess = async (id, access) => {
+    const prevKeysSnapshot = keys;
+    const nextKeys = prevKeysSnapshot.map((k) => (k.id === id ? { ...k, access } : k));
+    setKeys(nextKeys);
+    setCached("/api/keys", { keys: nextKeys });
     try {
       const res = await fetch(`/api/keys/${id}`, {
         method: "PUT",
@@ -706,12 +769,19 @@ export default function APIPageClient({ machineId }) {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.key) {
-        setKeys(prev => prev.map(k => k.id === id ? { ...k, access: data.key.access } : k));
+        setKeys((prev) => {
+          const synced = prev.map((k) => (k.id === id ? { ...k, access: data.key.access } : k));
+          setCached("/api/keys", { keys: synced });
+          return synced;
+        });
       } else {
-        console.log("Error updating key access:", data.error || res.status);
+        throw new Error(data.error || `HTTP ${res.status}`);
       }
     } catch (error) {
       console.log("Error updating key access:", error);
+      setKeys(prevKeysSnapshot);
+      setCached("/api/keys", { keys: prevKeysSnapshot });
+      notify.error("Failed to update key access");
     }
   };
 
@@ -728,24 +798,43 @@ export default function APIPageClient({ machineId }) {
     if (!editKey || !editName.trim()) return;
     const invalid = limitFormError(editLimits);
     if (invalid) return setEditError(invalid);
+
+    const targetKey = editKey;
+    const payload = {
+      name: editName.trim(),
+      note: editNote.trim(),
+      ...limitPayloadFromForm(editLimits),
+    };
+    const prevKeysSnapshot = keys;
+    const nextKeys = prevKeysSnapshot.map((k) => (k.id === targetKey.id ? { ...k, ...payload } : k));
+    setKeys(nextKeys);
+    setCached("/api/keys", { keys: nextKeys });
+    setEditKey(null);
+    setEditError("");
+
     try {
-      const res = await fetch(`/api/keys/${editKey.id}`, {
+      const res = await fetch(`/api/keys/${targetKey.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: editName.trim(), note: editNote.trim(), ...limitPayloadFromForm(editLimits) }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.key) {
-        // Refetch so the usage meter reflects the new limit's period.
-        await fetchData();
-        setEditKey(null);
-        setEditError("");
+        setKeys((prev) => {
+          const synced = prev.map((k) => (k.id === targetKey.id ? { ...k, ...data.key } : k));
+          setCached("/api/keys", { keys: synced });
+          return synced;
+        });
+        // Non-blocking background sync so limit period meter stays accurate
+        if (payload.limit !== undefined) fetchData();
       } else {
-        setEditError(data.error || "Failed to save key");
+        throw new Error(data.error || "Failed to save key");
       }
     } catch (error) {
       console.log("Error updating key:", error);
-      setEditError("Failed to save key");
+      setKeys(prevKeysSnapshot);
+      setCached("/api/keys", { keys: prevKeysSnapshot });
+      notify.error(error?.message || "Failed to save key");
     }
   };
 
@@ -763,14 +852,7 @@ export default function APIPageClient({ machineId }) {
     });
   };
 
-  const [baseUrl, setBaseUrl] = useState("/v1");
-
-  // Hydration fix: Only access window on client side
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      setBaseUrl(`${window.location.origin}/v1`);
-    }
-  }, []);
+  const baseUrl = useSyncExternalStore(emptySubscribe, getBaseUrlSnapshot, () => "/v1");
 
   if (loading) {
     return (

@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react";
 import { Card, Button, Input, Modal, Toggle, ConfirmModal } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { getCurrentLocale, onLocaleChange, translate } from "@/i18n/runtime";
+import useSettingsStore from "@/store/settingsStore";
 import {
   WENYAN_LOCALES,
   CAVEMAN_LEVELS,
@@ -11,10 +12,11 @@ import {
 } from "../endpoint/endpointConstants";
 
 export default function TokenSaverClient() {
-  const [rtkEnabled, setRtkEnabledState] = useState(true);
-  const [headroomEnabled, setHeadroomEnabled] = useState(false);
-  const [headroomUrl, setHeadroomUrl] = useState("http://localhost:8787");
-  const [headroomTimeoutMs, setHeadroomTimeoutMs] = useState(3000);
+  const cachedSettings = useSettingsStore.getState().settings;
+  const [rtkEnabled, setRtkEnabledState] = useState(() => cachedSettings ? cachedSettings.rtkEnabled !== false : true);
+  const [headroomEnabled, setHeadroomEnabled] = useState(() => !!cachedSettings?.headroomEnabled);
+  const [headroomUrl, setHeadroomUrl] = useState(() => cachedSettings?.headroomUrl || "http://localhost:8787");
+  const [headroomTimeoutMs, setHeadroomTimeoutMs] = useState(() => (typeof cachedSettings?.headroomTimeoutMs === "number" ? cachedSettings.headroomTimeoutMs : 3000));
   const [headroomStatus, setHeadroomStatus] = useState({
     installed: false,
     running: false,
@@ -37,19 +39,19 @@ export default function TokenSaverClient() {
   const [removingExtra, setRemovingExtra] = useState(null);
   const [installLog, setInstallLog] = useState("");
   const [extrasConfirm, setExtrasConfirm] = useState(null);
-  const [codeAware, setCodeAware] = useState(false);
-  const [kompress, setKompress] = useState(true);
+  const [codeAware, setCodeAware] = useState(() => cachedSettings?.headroomCodeAware === true);
+  const [kompress, setKompress] = useState(() => (cachedSettings ? cachedSettings.headroomKompress !== false : true));
   const [restartingProxy, setRestartingProxy] = useState(false);
   const logPollRef = useRef(null);
-  const [cavemanEnabled, setCavemanEnabled] = useState(false);
-  const [cavemanLevel, setCavemanLevel] = useState("full");
-  const [ponytailEnabled, setPonytailEnabled] = useState(false);
-  const [ponytailLevel, setPonytailLevel] = useState("full");
-  const [customPromptEnabled, setCustomPromptEnabled] = useState(false);
-  const [customPrompt, setCustomPrompt] = useState("");
-  const [reaAllowEnabled, setReaAllowEnabled] = useState(false);
-  const [pxpipeEnabled, setPxpipeEnabled] = useState(false);
-  const [pxpipeMinChars, setPxpipeMinChars] = useState(25000);
+  const [cavemanEnabled, setCavemanEnabled] = useState(() => !!cachedSettings?.cavemanEnabled);
+  const [cavemanLevel, setCavemanLevel] = useState(() => cachedSettings?.cavemanLevel || "full");
+  const [ponytailEnabled, setPonytailEnabled] = useState(() => !!cachedSettings?.ponytailEnabled);
+  const [ponytailLevel, setPonytailLevel] = useState(() => cachedSettings?.ponytailLevel || "full");
+  const [customPromptEnabled, setCustomPromptEnabled] = useState(() => !!cachedSettings?.customPromptEnabled);
+  const [customPrompt, setCustomPrompt] = useState(() => cachedSettings?.customPrompt || "");
+  const [reaAllowEnabled, setReaAllowEnabled] = useState(() => !!cachedSettings?.reaAllowEnabled);
+  const [pxpipeEnabled, setPxpipeEnabled] = useState(() => !!cachedSettings?.pxpipeEnabled);
+  const [pxpipeMinChars, setPxpipeMinChars] = useState(() => (typeof cachedSettings?.pxpipeMinChars === "number" ? cachedSettings.pxpipeMinChars : 25000));
   const [pxpipeStatus, setPxpipeStatus] = useState({
     installed: false,
     installing: false,
@@ -61,49 +63,47 @@ export default function TokenSaverClient() {
   const [showPxpipeModal, setShowPxpipeModal] = useState(false);
   const [pxpipeActionLoading, setPxpipeActionLoading] = useState(false);
   const [pxpipeActionError, setPxpipeActionError] = useState("");
-  const [locale, setLocale] = useState("en");
+  const locale = useSyncExternalStore(onLocaleChange, getCurrentLocale, () => "en");
 
   const { copied, copy } = useCopyToClipboard();
 
-  useEffect(() => {
-    setLocale(getCurrentLocale());
-    return onLocaleChange(() => setLocale(getCurrentLocale()));
-  }, []);
-
-  const isWenyanLocale = WENYAN_LOCALES.includes(locale);
-  const visibleCavemanLevels = isWenyanLocale
-    ? CAVEMAN_LEVELS
-    : CAVEMAN_LEVELS.filter((lvl) => !lvl.wenyan);
-
-  useEffect(() => {
-    const current = CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel);
-    if (current?.wenyan && !isWenyanLocale) {
-      setCavemanLevel("ultra");
-      patchSetting({ cavemanLevel: "ultra" });
-    }
-  }, [isWenyanLocale, cavemanLevel]);
-
   const patchSetting = async (patch) => {
+    useSettingsStore.getState().setLocalSettings(patch);
     try {
-      await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
+      await useSettingsStore.getState().patchSettings(patch);
     } catch (error) {
       console.log("Error updating setting:", error);
     }
   };
 
+  const isWenyanLocale = WENYAN_LOCALES.includes(locale);
+  const visibleCavemanLevels = isWenyanLocale
+    ? CAVEMAN_LEVELS
+    : CAVEMAN_LEVELS.filter((lvl) => !lvl.wenyan);
+  const effectiveCavemanLevel =
+    CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel)?.wenyan && !isWenyanLocale
+      ? "ultra"
+      : cavemanLevel;
+
+  useEffect(() => {
+    if (effectiveCavemanLevel !== cavemanLevel) {
+      patchSetting({ cavemanLevel: effectiveCavemanLevel });
+    }
+  }, [effectiveCavemanLevel, cavemanLevel]);
+
   const handleRtkEnabled = async (value) => {
+    const prev = rtkEnabled;
+    setRtkEnabledState(value);
+    const prevStore = useSettingsStore.getState().setLocalSettings({ rtkEnabled: value });
     try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rtkEnabled: value }),
-      });
-      if (res.ok) setRtkEnabledState(value);
+      const updated = await useSettingsStore.getState().patchSettings({ rtkEnabled: value });
+      if (!updated) {
+        setRtkEnabledState(prev);
+        if (prevStore) useSettingsStore.getState().setLocalSettings(prevStore);
+      }
     } catch (error) {
+      setRtkEnabledState(prev);
+      if (prevStore) useSettingsStore.getState().setLocalSettings(prevStore);
       console.log("Error updating rtkEnabled:", error);
     }
   };
@@ -434,9 +434,8 @@ export default function TokenSaverClient() {
   useEffect(() => {
     const loadSettings = async () => {
       try {
-        const res = await fetch("/api/settings");
-        if (res.ok) {
-          const data = await res.json();
+        const data = await useSettingsStore.getState().fetchSettings({ force: true });
+        if (data) {
           setRtkEnabledState(data.rtkEnabled !== false);
           setHeadroomEnabled(!!data.headroomEnabled);
           setHeadroomUrl(data.headroomUrl || "http://localhost:8787");
@@ -685,10 +684,10 @@ export default function TokenSaverClient() {
                     <button
                       key={lvl.id}
                       type="button"
-                      aria-pressed={cavemanLevel === lvl.id}
+                      aria-pressed={effectiveCavemanLevel === lvl.id}
                       onClick={() => handleCavemanLevel(lvl.id)}
                       className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                        cavemanLevel === lvl.id
+                        effectiveCavemanLevel === lvl.id
                           ? "bg-primary/10 text-primary border-primary/40"
                           : "bg-transparent border-border text-text-muted hover:bg-surface-2"
                       }`}
@@ -700,7 +699,7 @@ export default function TokenSaverClient() {
                 </div>
                 <p className="text-xs text-primary">
                   {
-                    CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel)
+                    CAVEMAN_LEVELS.find((lvl) => lvl.id === effectiveCavemanLevel)
                       ?.desc
                   }
                 </p>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -12,6 +12,9 @@ import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { translate } from "@/i18n/runtime";
+import useSettingsStore from "@/store/settingsStore";
+import { useNotificationStore } from "@/store/notificationStore";
+import { getCached, setCached, fetchJsonCached } from "@/shared/utils/clientCache";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
 import ModelRow from "./ModelRow";
@@ -53,12 +56,34 @@ const RECONNECT_UNSUPPORTED_PROVIDERS = new Set(["kiro", "cursor", "zed", "gitla
 export default function ProviderDetailPage() {
   const params = useParams();
   const router = useRouter();
+  const notify = useNotificationStore();
   const providerId = params.id;
+  const providerAlias = getProviderAlias(providerId);
+  const isOpenAICompatible = isOpenAICompatibleProvider(providerId);
+  const isAnthropicCompatible = isAnthropicCompatibleProvider(providerId);
+  const isCompatible = isOpenAICompatible || isAnthropicCompatible;
+  const providerStorageAlias = isCompatible ? providerId : providerAlias;
+
+  const cachedProvidersData = getCached("/api/providers");
+  const cachedNodesData = getCached("/api/provider-nodes");
+  const cachedProxyPoolsData = getCached("/api/proxy-pools?isActive=true");
+  const cachedAliasesData = getCached("/api/models/alias");
+  const cachedCustomModelsData = getCached("/api/models/custom");
+  const cachedDisabledData = getCached(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`);
+  const cachedDeletedData = getCached(`/api/models/deleted?providerAlias=${encodeURIComponent(providerStorageAlias)}`);
+  const cachedOverridesData = getCached(`/api/models/overrides?providerId=${encodeURIComponent(providerId)}`);
+  const cachedSettings = useSettingsStore.getState().settings;
+  const hasWarmCache = isCompatible ? !!(cachedProvidersData && cachedNodesData) : !!cachedProvidersData;
+
   const { getCaps } = useModelCaps();
-  const [connections, setConnections] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [providerNode, setProviderNode] = useState(null);
-  const [proxyPools, setProxyPools] = useState([]);
+  const [connections, setConnections] = useState(() =>
+    (cachedProvidersData?.connections || []).filter((c) => c.provider === providerId)
+  );
+  const [loading, setLoading] = useState(() => !hasWarmCache);
+  const [providerNode, setProviderNode] = useState(() =>
+    (cachedNodesData?.nodes || []).find((entry) => entry.id === providerId) || null
+  );
+  const [proxyPools, setProxyPools] = useState(() => cachedProxyPoolsData?.proxyPools || []);
   const [showOAuthModal, setShowOAuthModal] = useState(false);
   const [reconnectConnectionId, setReconnectConnectionId] = useState(null);
   const [showXiaomiMimoModal, setShowXiaomiMimoModal] = useState(false);
@@ -69,12 +94,12 @@ export default function ProviderDetailPage() {
   const [showBulkImportGrokCli, setShowBulkImportGrokCli] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [jsonModalConnection, setJsonModalConnection] = useState(null);
-  const [isLocalhost, setIsLocalhost] = useState(false);
+  const [isLocalhost, setIsLocalhost] = useState(() => cachedProvidersData?.isLocalhost === true);
   const [showEditNodeModal, setShowEditNodeModal] = useState(false);
   const [showBulkProxyModal, setShowBulkProxyModal] = useState(false);
   const [selectedConnection, setSelectedConnection] = useState(null);
-  const [modelAliases, setModelAliases] = useState({});
-  const [customModels, setCustomModels] = useState([]);
+  const [modelAliases, setModelAliases] = useState(() => cachedAliasesData?.aliases || {});
+  const [customModels, setCustomModels] = useState(() => cachedCustomModelsData?.models || []);
   const [headerImgError, setHeaderImgError] = useState(false);
   const [modelTestResults, setModelTestResults] = useState({});
   const [modelsTestError, setModelsTestError] = useState("");
@@ -82,20 +107,31 @@ export default function ProviderDetailPage() {
   const [showAddCustomModel, setShowAddCustomModel] = useState(false);
   const [selectedConnectionIds, setSelectedConnectionIds] = useState([]);
   const [bulkProxyPoolId, setBulkProxyPoolId] = useState("__none__");
-  const [bulkUpdatingProxy, setBulkUpdatingProxy] = useState(false);
-  const [providerStrategy, setProviderStrategy] = useState(null);
-  const [providerStickyLimit, setProviderStickyLimit] = useState("");
-  const [thinkingMode, setThinkingMode] = useState("auto");
-  const [autoPing, setAutoPing] = useState({ enabled: false, connections: {}, schedules: {} });
+  const [bulkUpdatingProxy] = useState(false);
+  const [providerStrategy, setProviderStrategy] = useState(() =>
+    ((cachedSettings?.providerStrategies || {})[providerId] || {}).fallbackStrategy || null
+  );
+  const [providerStickyLimit, setProviderStickyLimit] = useState(() => {
+    const ov = (cachedSettings?.providerStrategies || {})[providerId] || {};
+    return ov.stickyRoundRobinLimit != null ? String(ov.stickyRoundRobinLimit) : "1";
+  });
+  const [thinkingMode, setThinkingMode] = useState(() =>
+    ((cachedSettings?.providerThinking || {})[providerId] || {}).mode || "auto"
+  );
+  const [autoPing, setAutoPing] = useState(() => {
+    const k = AUTO_PING_SETTINGS_KEYS[providerId];
+    const cfg = (k && cachedSettings?.[k]) || {};
+    return { enabled: cfg.enabled === true, connections: cfg.connections || {}, schedules: cfg.schedules || {} };
+  });
   const [scheduleConnection, setScheduleConnection] = useState(null);
   const [suggestedModels, setSuggestedModels] = useState([]);
-  const [liveModels, setLiveModels] = useState([]);
+  const [liveModelsState, setLiveModelsState] = useState({ providerId: null, models: [] });
   // Live-catalog fetch warning/error (surfaced for zed only; cursor behavior unchanged).
   const [liveModelsError, setLiveModelsError] = useState(null);
   const [kiloFreeModels, setKiloFreeModels] = useState([]);
-  const [disabledModelIds, setDisabledModelIds] = useState([]);
-  const [deletedModelIds, setDeletedModelIds] = useState([]);
-  const [modelOverrides, setModelOverrides] = useState({});
+  const [disabledModelIds, setDisabledModelIds] = useState(() => cachedDisabledData?.ids || []);
+  const [deletedModelIds, setDeletedModelIds] = useState(() => cachedDeletedData?.ids || []);
+  const [modelOverrides, setModelOverrides] = useState(() => cachedOverridesData?.overrides || {});
   const [editingModel, setEditingModel] = useState(null);
   const [fetchingOfficialModels, setFetchingOfficialModels] = useState(false);
   const [confirmState, setConfirmState] = useState(null);
@@ -181,14 +217,13 @@ export default function ProviderDetailPage() {
   const supportsReconnect = isOAuth && !RECONNECT_UNSUPPORTED_PROVIDERS.has(providerId);
   const isFreeNoAuth = !!FREE_PROVIDERS[providerId]?.noAuth;
   const staticModels = getModelsByProviderId(providerId);
+  const liveModels = useMemo(
+    () => (LIVE_MODEL_CATALOG_PROVIDERS.has(providerId) && liveModelsState.providerId === providerId ? liveModelsState.models : []),
+    [providerId, liveModelsState]
+  );
   const models = LIVE_MODEL_CATALOG_PROVIDERS.has(providerId) && liveModels.length > 0
     ? liveModels
-    : applyQoderModelNames(staticModels, customModels, getProviderAlias(providerId));
-  const providerAlias = getProviderAlias(providerId);
-  
-  const isOpenAICompatible = isOpenAICompatibleProvider(providerId);
-  const isAnthropicCompatible = isAnthropicCompatibleProvider(providerId);
-  const isCompatible = isOpenAICompatible || isAnthropicCompatible;
+    : applyQoderModelNames(staticModels, customModels, providerAlias);
   const hasDualAuthModes = !isCompatible && isOAuth && supportsApiKeyAuth;
   const oauthConnectionLabel =
     providerId === "xai" ? "Grok Build OAuth"
@@ -207,7 +242,6 @@ export default function ProviderDetailPage() {
     const levels = getThinkingLevels(providerId, modelId);
     return levels && levels.includes(thinkingMode) ? thinkingMode : null;
   };
-  const providerStorageAlias = isCompatible ? providerId : providerAlias;
   // Union of levels across this provider's reasoning models — drives the level picker options.
   // Include custom models too (e.g. manually added gpt-5.6-sol → max).
   const providerThinkingLevels = (() => {
@@ -232,88 +266,138 @@ export default function ProviderDetailPage() {
     ? (providerNode?.prefix || providerId)
     : providerAlias;
 
+  const syncProvidersCache = useCallback((nextProviderConnections) => {
+    setCached("/api/providers", (prevCache) => {
+      if (!prevCache?.connections) return prevCache;
+      const otherConnections = prevCache.connections.filter((c) => c.provider !== providerId);
+      return {
+        ...prevCache,
+        connections: [...otherConnections, ...nextProviderConnections],
+      };
+    });
+  }, [providerId]);
+
   const fetchDisabledModels = useCallback(async () => {
     try {
-      const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { cache: "no-store" });
-      const data = await res.json();
-      if (res.ok) setDisabledModelIds(data.ids || []);
+      const storageAlias =
+        isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId)
+          ? providerId
+          : getProviderAlias(providerId);
+      const url = `/api/models/disabled?providerAlias=${encodeURIComponent(storageAlias)}`;
+      const data = await fetchJsonCached(url, { force: true, fetchOptions: { cache: "no-store" } });
+      if (data) setDisabledModelIds(data.ids || []);
     } catch (error) {
       console.log("Error fetching disabled models:", error);
     }
-  }, [providerStorageAlias]);
+  }, [providerId]);
 
   const fetchDeletedModels = useCallback(async () => {
     try {
-      const res = await fetch(`/api/models/deleted?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { cache: "no-store" });
-      const data = await res.json();
-      if (res.ok) setDeletedModelIds(data.ids || []);
+      const storageAlias =
+        isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId)
+          ? providerId
+          : getProviderAlias(providerId);
+      const url = `/api/models/deleted?providerAlias=${encodeURIComponent(storageAlias)}`;
+      const data = await fetchJsonCached(url, { force: true, fetchOptions: { cache: "no-store" } });
+      if (data) setDeletedModelIds(data.ids || []);
     } catch (error) {
       console.log("Error fetching deleted models:", error);
     }
-  }, [providerStorageAlias]);
+  }, [providerId]);
 
   const fetchModelOverrides = useCallback(async () => {
     try {
-      const res = await fetch(`/api/models/overrides?providerId=${encodeURIComponent(providerId)}`, { cache: "no-store" });
-      const data = await res.json();
-      if (res.ok) setModelOverrides(data.overrides || {});
+      const url = `/api/models/overrides?providerId=${encodeURIComponent(providerId)}`;
+      const data = await fetchJsonCached(url, { force: true, fetchOptions: { cache: "no-store" } });
+      if (data) setModelOverrides(data.overrides || {});
     } catch (error) {
       console.log("Error fetching model overrides:", error);
     }
   }, [providerId]);
 
   const handleSaveModelOverride = async (modelId, patch) => {
-    const res = await fetch("/api/models/overrides", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ providerId, modelId, ...patch }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Failed to save model settings");
-    await fetchModelOverrides();
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("customModelChanged"));
+    const prevOverrides = modelOverrides;
+    const nextOverrides = {
+      ...prevOverrides,
+      [modelId]: { ...(prevOverrides[modelId] || {}), ...patch },
+    };
+    setModelOverrides(nextOverrides);
+    setCached(`/api/models/overrides?providerId=${encodeURIComponent(providerId)}`, { overrides: nextOverrides });
+
+    try {
+      const res = await fetch("/api/models/overrides", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerId, modelId, ...patch }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to save model settings");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("customModelChanged"));
+      }
+    } catch (err) {
+      setModelOverrides(prevOverrides);
+      setCached(`/api/models/overrides?providerId=${encodeURIComponent(providerId)}`, { overrides: prevOverrides });
+      throw err;
     }
   };
 
   const handleDeleteOfficialModel = async (modelId) => {
-    setDeletedModelIds((prev) => (prev.includes(modelId) ? prev : [...prev, modelId]));
+    const prevIds = deletedModelIds;
+    const nextIds = prevIds.includes(modelId) ? prevIds : [...prevIds, modelId];
+    setDeletedModelIds(nextIds);
+    const cacheKey = `/api/models/deleted?providerAlias=${encodeURIComponent(providerStorageAlias)}`;
+    setCached(cacheKey, { ids: nextIds });
     try {
       const res = await fetch("/api/models/deleted", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ providerAlias: providerStorageAlias, ids: [modelId] }),
       });
-      if (res.ok) await fetchDeletedModels();
+      if (!res.ok) throw new Error("Failed to delete model");
     } catch (error) {
       console.log("Error deleting model:", error);
-      await fetchDeletedModels();
+      setDeletedModelIds(prevIds);
+      setCached(cacheKey, { ids: prevIds });
+      notify.error("Failed to remove model");
     }
   };
 
   const handleDisableModel = async (modelId) => {
-    setDisabledModelIds((prev) => (prev.includes(modelId) ? prev : [...prev, modelId]));
+    const prevIds = disabledModelIds;
+    const nextIds = prevIds.includes(modelId) ? prevIds : [...prevIds, modelId];
+    setDisabledModelIds(nextIds);
+    const cacheKey = `/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`;
+    setCached(cacheKey, { ids: nextIds });
     try {
       const res = await fetch("/api/models/disabled", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ providerAlias: providerStorageAlias, ids: [modelId] }),
       });
-      if (res.ok) await fetchDisabledModels();
+      if (!res.ok) throw new Error("Failed to disable model");
     } catch (error) {
       console.log("Error disabling model:", error);
-      await fetchDisabledModels();
+      setDisabledModelIds(prevIds);
+      setCached(cacheKey, { ids: prevIds });
+      notify.error("Failed to disable model");
     }
   };
 
   const handleEnableModel = async (modelId) => {
-    setDisabledModelIds((prev) => prev.filter((id) => id !== modelId));
+    const prevIds = disabledModelIds;
+    const nextIds = prevIds.filter((id) => id !== modelId);
+    setDisabledModelIds(nextIds);
+    const cacheKey = `/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`;
+    setCached(cacheKey, { ids: nextIds });
     try {
       const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}&id=${encodeURIComponent(modelId)}`, { method: "DELETE" });
-      if (res.ok) await fetchDisabledModels();
+      if (!res.ok) throw new Error("Failed to enable model");
     } catch (error) {
       console.log("Error enabling model:", error);
-      await fetchDisabledModels();
+      setDisabledModelIds(prevIds);
+      setCached(cacheKey, { ids: prevIds });
+      notify.error("Failed to enable model");
     }
   };
 
@@ -326,30 +410,41 @@ export default function ProviderDetailPage() {
       variant: "danger",
       onConfirm: async () => {
         setConfirmState(null);
-        setDisabledModelIds((prev) => Array.from(new Set([...prev, ...ids])));
+        const prevIds = disabledModelIds;
+        const nextIds = Array.from(new Set([...prevIds, ...ids]));
+        setDisabledModelIds(nextIds);
+        const cacheKey = `/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`;
+        setCached(cacheKey, { ids: nextIds });
         try {
           const res = await fetch("/api/models/disabled", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ providerAlias: providerStorageAlias, ids }),
           });
-          if (res.ok) await fetchDisabledModels();
+          if (!res.ok) throw new Error("Failed to disable all models");
         } catch (error) {
           console.log("Error disabling all models:", error);
-          await fetchDisabledModels();
+          setDisabledModelIds(prevIds);
+          setCached(cacheKey, { ids: prevIds });
+          notify.error("Failed to disable all models");
         }
       }
     });
   };
 
   const handleEnableAll = async () => {
+    const prevIds = disabledModelIds;
     setDisabledModelIds([]);
+    const cacheKey = `/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`;
+    setCached(cacheKey, { ids: [] });
     try {
       const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { method: "DELETE" });
-      if (res.ok) await fetchDisabledModels();
+      if (!res.ok) throw new Error("Failed to enable all models");
     } catch (error) {
       console.log("Error enabling all models:", error);
-      await fetchDisabledModels();
+      setDisabledModelIds(prevIds);
+      setCached(cacheKey, { ids: prevIds });
+      notify.error("Failed to enable all models");
     }
   };
 
@@ -362,34 +457,61 @@ export default function ProviderDetailPage() {
       variant: "danger",
       onConfirm: async () => {
         setConfirmState(null);
+        const prevCustom = customModels;
+        const prevAliases = modelAliases;
+        const prevDeleted = deletedModelIds;
+
+        const aliasNamesToDelete = modelsList
+          .filter((m) => m.source === "alias" && m.alias)
+          .map((m) => m.alias);
+        const officialIds = Array.from(new Set([
+          ...staticModels.map((m) => m.id),
+          ...modelsList
+            .filter((m) => m.source !== "custom" && m.source !== "alias")
+            .map((m) => m.id),
+        ]));
+
+        const nextCustom = prevCustom.filter((m) => m.providerAlias !== providerStorageAlias);
+        const nextAliases = { ...prevAliases };
+        for (const a of aliasNamesToDelete) delete nextAliases[a];
+        const nextDeleted = officialIds.length > 0 ? Array.from(new Set([...prevDeleted, ...officialIds])) : prevDeleted;
+
+        setCustomModels(nextCustom);
+        setCached("/api/models/custom", { models: nextCustom });
+        setModelAliases(nextAliases);
+        setCached("/api/models/alias", { aliases: nextAliases });
+        if (officialIds.length > 0) {
+          setDeletedModelIds(nextDeleted);
+          setCached(`/api/models/deleted?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { ids: nextDeleted });
+        }
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("customModelChanged"));
+        }
+
         try {
-          await fetch(`/api/models/custom?providerAlias=${encodeURIComponent(providerStorageAlias)}&all=true`, { method: "DELETE" });
-          for (const m of modelsList) {
-            if (m.source === "alias" && m.alias) {
-              await handleDeleteAlias(m.alias);
-            }
-          }
-          const officialIds = Array.from(new Set([
-            ...staticModels.map((m) => m.id),
-            ...modelsList
-              .filter((m) => m.source !== "custom" && m.source !== "alias")
-              .map((m) => m.id),
-          ]));
+          const ops = [
+            fetch(`/api/models/custom?providerAlias=${encodeURIComponent(providerStorageAlias)}&all=true`, { method: "DELETE" }),
+            ...aliasNamesToDelete.map((a) => fetch(`/api/models/alias?alias=${encodeURIComponent(a)}`, { method: "DELETE" })),
+          ];
           if (officialIds.length > 0) {
-            setDeletedModelIds((prev) => Array.from(new Set([...prev, ...officialIds])));
-            await fetch("/api/models/deleted", {
+            ops.push(fetch("/api/models/deleted", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ providerAlias: providerStorageAlias, ids: officialIds }),
-            });
-            await fetchDeletedModels();
+            }));
           }
-          await fetchCustomModels();
-          await fetchAliases();
-          await fetchDisabledModels();
-          window.dispatchEvent(new CustomEvent("customModelChanged"));
+          const results = await Promise.allSettled(ops);
+          const anyFailed = results.some((r) => r.status !== "fulfilled" || !r.value?.ok);
+          if (anyFailed) throw new Error("One or more model deletions failed");
         } catch (error) {
           console.log("Error deleting all models:", error);
+          setCustomModels(prevCustom);
+          setCached("/api/models/custom", { models: prevCustom });
+          setModelAliases(prevAliases);
+          setCached("/api/models/alias", { aliases: prevAliases });
+          setDeletedModelIds(prevDeleted);
+          setCached(`/api/models/deleted?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { ids: prevDeleted });
+          notify.error("Failed to delete all models");
         }
       }
     });
@@ -509,9 +631,8 @@ export default function ProviderDetailPage() {
   // Define callbacks BEFORE the useEffect that uses them
   const fetchAliases = useCallback(async () => {
     try {
-      const res = await fetch("/api/models/alias");
-      const data = await res.json();
-      if (res.ok) {
+      const data = await fetchJsonCached("/api/models/alias", { force: true });
+      if (data) {
         setModelAliases(data.aliases || {});
       }
     } catch (error) {
@@ -521,9 +642,8 @@ export default function ProviderDetailPage() {
 
   const fetchCustomModels = useCallback(async () => {
     try {
-      const res = await fetch("/api/models/custom", { cache: "no-store" });
-      const data = await res.json();
-      if (res.ok) {
+      const data = await fetchJsonCached("/api/models/custom", { force: true, fetchOptions: { cache: "no-store" } });
+      if (data) {
         setCustomModels(data.models || []);
       }
     } catch (error) {
@@ -542,35 +662,32 @@ export default function ProviderDetailPage() {
 
   const fetchConnections = useCallback(async () => {
     try {
-      const [connectionsRes, nodesRes, proxyPoolsRes, settingsRes] = await Promise.all([
-        fetch("/api/providers", { cache: "no-store" }),
-        fetch("/api/provider-nodes", { cache: "no-store" }),
-        fetch("/api/proxy-pools?isActive=true", { cache: "no-store" }),
-        fetch("/api/settings", { cache: "no-store" }),
+      const [connectionsData, nodesData, proxyPoolsData, settingsData] = await Promise.all([
+        fetchJsonCached("/api/providers", { force: true, fetchOptions: { cache: "no-store" } }).catch(() => null),
+        fetchJsonCached("/api/provider-nodes", { force: true, fetchOptions: { cache: "no-store" } }).catch(() => null),
+        fetchJsonCached("/api/proxy-pools?isActive=true", { force: true, fetchOptions: { cache: "no-store" } }).catch(() => null),
+        useSettingsStore.getState().fetchSettings().catch(() => ({})),
       ]);
-      const connectionsData = await connectionsRes.json();
-      const nodesData = await nodesRes.json();
-      const proxyPoolsData = await proxyPoolsRes.json();
-      const settingsData = settingsRes.ok ? await settingsRes.json() : {};
-      if (connectionsRes.ok) {
+      if (connectionsData) {
         const filtered = (connectionsData.connections || []).filter(c => c.provider === providerId);
         setConnections(filtered);
         setIsLocalhost(connectionsData.isLocalhost === true);
       }
-      if (proxyPoolsRes.ok) {
+      if (proxyPoolsData) {
         setProxyPools(proxyPoolsData.proxyPools || []);
       }
+      const settingsObj = settingsData || {};
       // Load per-provider strategy override
-      const override = (settingsData.providerStrategies || {})[providerId] || {};
+      const override = (settingsObj.providerStrategies || {})[providerId] || {};
       setProviderStrategy(override.fallbackStrategy || null);
       setProviderStickyLimit(override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "1");
       // Load per-provider thinking config
-      const thinkingCfg = (settingsData.providerThinking || {})[providerId] || {};
+      const thinkingCfg = (settingsObj.providerThinking || {})[providerId] || {};
       setThinkingMode(thinkingCfg.mode || "auto");
       const autoPingSettingsKey = AUTO_PING_SETTINGS_KEYS[providerId];
-      const apCfg = autoPingSettingsKey ? settingsData[autoPingSettingsKey] || {} : {};
+      const apCfg = autoPingSettingsKey ? settingsObj[autoPingSettingsKey] || {} : {};
       setAutoPing({ enabled: apCfg.enabled === true, connections: apCfg.connections || {}, schedules: apCfg.schedules || {} });
-      if (nodesRes.ok) {
+      if (nodesData) {
         let node = (nodesData.nodes || []).find((entry) => entry.id === providerId) || null;
 
         // Newly created compatible nodes can be briefly unavailable on one worker.
@@ -578,10 +695,8 @@ export default function ProviderDetailPage() {
         if (!node && isCompatible) {
           for (let attempt = 0; attempt < 3; attempt += 1) {
             await new Promise((resolve) => setTimeout(resolve, 150));
-            const retryRes = await fetch("/api/provider-nodes", { cache: "no-store" });
-            if (!retryRes.ok) continue;
-            const retryData = await retryRes.json();
-            node = (retryData.nodes || []).find((entry) => entry.id === providerId) || null;
+            const retryData = await fetchJsonCached("/api/provider-nodes", { force: true, fetchOptions: { cache: "no-store" } }).catch(() => null);
+            node = (retryData?.nodes || []).find((entry) => entry.id === providerId) || null;
             if (node) break;
           }
         }
@@ -596,6 +711,16 @@ export default function ProviderDetailPage() {
   }, [providerId, isCompatible]);
 
   const handleUpdateNode = async (formData) => {
+    const prevNode = providerNode;
+    const optimisticNode = prevNode ? { ...prevNode, ...formData } : null;
+    if (optimisticNode) {
+      setProviderNode(optimisticNode);
+      setCached("/api/provider-nodes", (prev) =>
+        prev?.nodes ? { ...prev, nodes: prev.nodes.map((n) => (n.id === providerId ? optimisticNode : n)) } : prev
+      );
+    }
+    setShowEditNodeModal(false);
+
     try {
       const res = await fetch(`/api/provider-nodes/${providerId}`, {
         method: "PUT",
@@ -603,20 +728,27 @@ export default function ProviderDetailPage() {
         body: JSON.stringify(formData),
       });
       const data = await res.json();
-      if (res.ok) {
-        setProviderNode(data.node);
-        await fetchConnections();
-        setShowEditNodeModal(false);
-      }
+      if (!res.ok) throw new Error(data.error || "Failed to update provider node");
+      setProviderNode(data.node);
+      setCached("/api/provider-nodes", (prev) =>
+        prev?.nodes ? { ...prev, nodes: prev.nodes.map((n) => (n.id === providerId ? data.node : n)) } : prev
+      );
     } catch (error) {
       console.log("Error updating provider node:", error);
+      setProviderNode(prevNode);
+      if (prevNode) {
+        setCached("/api/provider-nodes", (prev) =>
+          prev?.nodes ? { ...prev, nodes: prev.nodes.map((n) => (n.id === providerId ? prevNode : n)) } : prev
+        );
+      }
+      notify.error("Failed to update provider node");
     }
   };
 
   const saveProviderStrategy = async (strategy, stickyLimit) => {
     try {
-      const settingsRes = await fetch("/api/settings", { cache: "no-store" });
-      const settingsData = settingsRes.ok ? await settingsRes.json() : {};
+      const store = useSettingsStore.getState();
+      const settingsData = store.settings || (await store.fetchSettings()) || {};
       const current = settingsData.providerStrategies || {};
 
       // Build override: null strategy means remove override, use global
@@ -633,11 +765,8 @@ export default function ProviderDetailPage() {
         updated[providerId] = override;
       }
 
-      await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ providerStrategies: updated }),
-      });
+      store.setLocalSettings({ providerStrategies: updated });
+      await store.patchSettings({ providerStrategies: updated });
     } catch (error) {
       console.log("Error saving provider strategy:", error);
     }
@@ -658,8 +787,8 @@ export default function ProviderDetailPage() {
 
   const saveThinkingConfig = async (mode) => {
     try {
-      const settingsRes = await fetch("/api/settings", { cache: "no-store" });
-      const settingsData = settingsRes.ok ? await settingsRes.json() : {};
+      const store = useSettingsStore.getState();
+      const settingsData = store.settings || (await store.fetchSettings()) || {};
       const current = settingsData.providerThinking || {};
       const updated = { ...current };
       if (!mode || mode === "auto") {
@@ -667,11 +796,8 @@ export default function ProviderDetailPage() {
       } else {
         updated[providerId] = { mode };
       }
-      await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ providerThinking: updated }),
-      });
+      store.setLocalSettings({ providerThinking: updated });
+      await store.patchSettings({ providerThinking: updated });
     } catch (error) {
       console.log("Error saving thinking config:", error);
     }
@@ -686,15 +812,17 @@ export default function ProviderDetailPage() {
     const autoPingSettingsKey = AUTO_PING_SETTINGS_KEYS[providerId];
     if (!autoPingSettingsKey) return;
 
+    const prev = autoPing;
     setAutoPing(next);
+    const store = useSettingsStore.getState();
+    const prevStore = store.setLocalSettings({ [autoPingSettingsKey]: next });
     try {
-      await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [autoPingSettingsKey]: next }),
-      });
+      const updated = await store.patchSettings({ [autoPingSettingsKey]: next });
+      if (!updated) throw new Error("Failed to save auto-ping config");
     } catch (error) {
       console.log("Error saving auto-ping config:", error);
+      setAutoPing(prev);
+      if (prevStore) store.setLocalSettings(prevStore);
     }
   };
 
@@ -707,12 +835,16 @@ export default function ProviderDetailPage() {
   };
 
   useEffect(() => {
-    fetchConnections();
-    fetchAliases();
-    fetchCustomModels();
-    fetchDisabledModels();
-    fetchDeletedModels();
-    fetchModelOverrides();
+    void (async () => {
+      await Promise.all([
+        fetchConnections(),
+        fetchAliases(),
+        fetchCustomModels(),
+        fetchDisabledModels(),
+        fetchDeletedModels(),
+        fetchModelOverrides(),
+      ]);
+    })();
   }, [fetchConnections, fetchAliases, fetchCustomModels, fetchDisabledModels, fetchDeletedModels, fetchModelOverrides]);
 
   // Live per-connection catalogs (cursor, zed): the static registry carries
@@ -722,36 +854,32 @@ export default function ProviderDetailPage() {
   useEffect(() => {
     const isLiveCatalog = LIVE_MODEL_CATALOG_PROVIDERS.has(providerId);
     if (!isLiveCatalog) {
-      setLiveModels([]);
       return;
     }
 
     const connection = connections.find((item) => item.isActive !== false);
     if (!connection?.id) {
-      setLiveModels([]);
-      if (providerId === "zed") setLiveModelsError(null);
       return;
     }
 
     let cancelled = false;
-    if (providerId === "zed") setLiveModelsError(null);
     fetch(`/api/providers/${connection.id}/models`, { cache: "no-store" })
       .then(async (res) => ({ ok: res.ok, data: await res.json().catch(() => null) }))
       .then(({ ok, data }) => {
         if (cancelled) return;
         if (ok && Array.isArray(data?.models) && data.models.length > 0) {
-          setLiveModels(data.models);
-          if (providerId === "zed" && data?.warning) setLiveModelsError(data.warning);
+          setLiveModelsState({ providerId, models: data.models });
+          setLiveModelsError(providerId === "zed" && data?.warning ? data.warning : null);
           return;
         }
         if (providerId === "zed") {
-          setLiveModels([]);
+          setLiveModelsState({ providerId, models: [] });
           setLiveModelsError(data?.warning || data?.error || "Zed returned no live models.");
         }
       })
       .catch(() => {
         if (!cancelled && providerId === "zed") {
-          setLiveModels([]);
+          setLiveModelsState({ providerId, models: [] });
           setLiveModelsError("Failed to reach the Zed model catalog.");
         }
       });
@@ -768,67 +896,100 @@ export default function ProviderDetailPage() {
 
   const handleSetAlias = async (modelId, alias, providerAliasOverride = providerAlias) => {
     const fullModel = `${providerAliasOverride}/${modelId}`;
+    const prevAliases = modelAliases;
+    const nextAliases = { ...prevAliases, [alias]: fullModel };
+    setModelAliases(nextAliases);
+    setCached("/api/models/alias", { aliases: nextAliases });
     try {
       const res = await fetch("/api/models/alias", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model: fullModel, alias }),
       });
-      if (res.ok) {
-        await fetchAliases();
-      } else {
-        const data = await res.json();
-        alert(data.error || "Failed to set alias");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to set alias");
       }
     } catch (error) {
       console.log("Error setting alias:", error);
+      setModelAliases(prevAliases);
+      setCached("/api/models/alias", { aliases: prevAliases });
+      notify.error(error?.message || "Failed to set alias");
     }
   };
 
   const handleDeleteAlias = async (alias) => {
+    const prevAliases = modelAliases;
+    const nextAliases = { ...prevAliases };
+    delete nextAliases[alias];
+    setModelAliases(nextAliases);
+    setCached("/api/models/alias", { aliases: nextAliases });
     try {
       const res = await fetch(`/api/models/alias?alias=${encodeURIComponent(alias)}`, {
         method: "DELETE",
       });
-      if (res.ok) {
-        await fetchAliases();
-      }
+      if (!res.ok) throw new Error("Failed to delete alias");
     } catch (error) {
       console.log("Error deleting alias:", error);
+      setModelAliases(prevAliases);
+      setCached("/api/models/alias", { aliases: prevAliases });
+      notify.error("Failed to delete alias");
     }
   };
 
   // `transport` pins a realtime STT dispatch marker (shared whitelist
   // STT_TRANSPORT_META); the API only honours it on type "stt" records.
   const handleAddCustomModel = async (modelId, type = "llm", providerAliasOverride = providerStorageAlias, caps, transport) => {
+    const prevModels = customModels;
+    const optimisticEntry = {
+      providerAlias: providerAliasOverride,
+      id: modelId,
+      type,
+      kind: type,
+      ...(caps ? { caps } : {}),
+      ...(transport ? { transport } : {}),
+    };
+    const nextModels = [...prevModels, optimisticEntry];
+    setCustomModels(nextModels);
+    setCached("/api/models/custom", { models: nextModels });
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
+
     try {
       const res = await fetch("/api/models/custom", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ providerAlias: providerAliasOverride, id: modelId, type, ...(caps ? { caps } : {}), ...(transport ? { transport } : {}) }),
       });
-      if (res.ok) {
-        await fetchCustomModels();
-        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
-      } else {
-        const data = await res.json();
-        alert(data.error || "Failed to add custom model");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to add custom model");
       }
     } catch (error) {
       console.log("Error adding custom model:", error);
+      setCustomModels(prevModels);
+      setCached("/api/models/custom", { models: prevModels });
+      notify.error(error?.message || "Failed to add custom model");
     }
   };
 
   const handleDeleteCustomModel = async (modelId, type = "llm", providerAliasOverride = providerStorageAlias) => {
+    const prevModels = customModels;
+    const nextModels = prevModels.filter(
+      (m) => !(m.providerAlias === providerAliasOverride && m.id === modelId && (m.kind || m.type || "llm") === type)
+    );
+    setCustomModels(nextModels);
+    setCached("/api/models/custom", { models: nextModels });
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
+
     try {
       const params = new URLSearchParams({ providerAlias: providerAliasOverride, id: modelId, type });
       const res = await fetch(`/api/models/custom?${params}`, { method: "DELETE" });
-      if (res.ok) {
-        await fetchCustomModels();
-        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
-      }
+      if (!res.ok) throw new Error("Failed to delete custom model");
     } catch (error) {
       console.log("Error deleting custom model:", error);
+      setCustomModels(prevModels);
+      setCached("/api/models/custom", { models: prevModels });
+      notify.error("Failed to delete custom model");
     }
   };
 
@@ -1052,40 +1213,58 @@ export default function ProviderDetailPage() {
       message: "Delete this connection?",
       onConfirm: async () => {
         setConfirmState(null);
+        const prevConns = connections;
+        const nextConns = prevConns.filter((c) => c.id !== id);
+        setConnections(nextConns);
+        syncProvidersCache(nextConns);
         try {
           const res = await fetch(`/api/providers/${id}`, { method: "DELETE" });
-          if (res.ok) {
-            setConnections(prev => prev.filter(c => c.id !== id));
-          }
+          if (!res.ok) throw new Error("Failed to delete connection");
         } catch (error) {
           console.log("Error deleting connection:", error);
+          setConnections(prevConns);
+          syncProvidersCache(prevConns);
+          notify.error("Failed to delete connection");
         }
       }
     });
   };
 
+  const effectiveSelectedIds = selectedConnectionIds.filter((id) =>
+    connections.some((conn) => conn.id === id)
+  );
+
   const handleBulkDelete = () => {
-    const count = selectedConnectionIds.length;
+    const count = effectiveSelectedIds.length;
     if (count === 0) return;
     setConfirmState({
       title: `Delete ${count} Connection${count > 1 ? "s" : ""}`,
       message: `Delete ${count} connection${count > 1 ? "s" : ""}? This cannot be undone.`,
       onConfirm: async () => {
         setConfirmState(null);
-        let failed = 0;
-        const idsToDelete = [...selectedConnectionIds];
-        for (const id of idsToDelete) {
-          try {
-            const res = await fetch(`/api/providers/${id}`, { method: "DELETE" });
-            if (!res.ok) failed += 1;
-          } catch (error) {
-            console.log("Error deleting connection:", error);
-            failed += 1;
-          }
-        }
-        setConnections(prev => prev.filter(c => !idsToDelete.includes(c.id)));
+        const prevConns = connections;
+        const idsToDelete = [...effectiveSelectedIds];
+        const deleteSet = new Set(idsToDelete);
+        const remainingConns = prevConns.filter((c) => !deleteSet.has(c.id));
+        setConnections(remainingConns);
+        syncProvidersCache(remainingConns);
         setSelectedConnectionIds([]);
-        if (failed > 0) alert(`Deleted ${idsToDelete.length - failed} connection(s), ${failed} failed.`);
+
+        const results = await Promise.allSettled(
+          idsToDelete.map((id) => fetch(`/api/providers/${id}`, { method: "DELETE" }))
+        );
+        const failedIds = new Set();
+        results.forEach((r, idx) => {
+          if (r.status !== "fulfilled" || !r.value?.ok) {
+            failedIds.add(idsToDelete[idx]);
+          }
+        });
+        if (failedIds.size > 0) {
+          const restored = prevConns.filter((c) => !deleteSet.has(c.id) || failedIds.has(c.id));
+          setConnections(restored);
+          syncProvidersCache(restored);
+          notify.error(`Deleted ${idsToDelete.length - failedIds.size} connection(s), ${failedIds.size} failed.`);
+        }
       }
     });
   };
@@ -1129,7 +1308,24 @@ export default function ProviderDetailPage() {
       }
 
       if (res.ok) {
-        await fetchConnections();
+        if (data?.connection) {
+          if (data.isLocalhost !== undefined) setIsLocalhost(data.isLocalhost === true);
+          const nextConns = connections.some((c) => c.id === data.connection.id)
+            ? connections.map((c) => (c.id === data.connection.id ? data.connection : c))
+            : [...connections, data.connection];
+          setConnections(nextConns);
+          setCached("/api/providers", (prev) => {
+            if (!prev?.connections) return prev;
+            const other = prev.connections.filter((c) => c.provider !== providerId);
+            return {
+              ...prev,
+              ...(data.isLocalhost !== undefined ? { isLocalhost: data.isLocalhost === true } : {}),
+              connections: [...other, ...nextConns],
+            };
+          });
+        } else {
+          fetchConnections();
+        }
         setShowAddApiKeyModal(false);
         return;
       }
@@ -1142,41 +1338,74 @@ export default function ProviderDetailPage() {
   };
 
   const handleUpdateConnection = async (formData) => {
+    const targetId = selectedConnection?.id;
+    if (!targetId) return;
+    const prevConns = connections;
+    const optimisticConns = prevConns.map((c) =>
+      c.id === targetId
+        ? {
+            ...c,
+            ...formData,
+            providerSpecificData: {
+              ...(c.providerSpecificData || {}),
+              ...(formData.providerSpecificData || {}),
+              ...(formData.proxyPoolId !== undefined ? { proxyPoolId: formData.proxyPoolId || null } : {}),
+            },
+          }
+        : c
+    );
+    setConnections(optimisticConns);
+    syncProvidersCache(optimisticConns);
+    setShowEditModal(false);
+
     try {
-      const res = await fetch(`/api/providers/${selectedConnection.id}`, {
+      const res = await fetch(`/api/providers/${targetId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formData),
       });
-      if (res.ok) {
-        await fetchConnections();
-        setShowEditModal(false);
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || "Failed to update connection");
+      if (data?.connection) {
+        const syncedConns = optimisticConns.map((c) => (c.id === targetId ? data.connection : c));
+        setConnections(syncedConns);
+        syncProvidersCache(syncedConns);
       }
     } catch (error) {
       console.log("Error updating connection:", error);
+      setConnections(prevConns);
+      syncProvidersCache(prevConns);
+      notify.error(error?.message || "Failed to update connection");
     }
   };
 
   const handleUpdateConnectionStatus = async (id, isActive) => {
+    const prevConns = connections;
+    const nextConns = prevConns.map((c) => (c.id === id ? { ...c, isActive } : c));
+    setConnections(nextConns);
+    syncProvidersCache(nextConns);
     try {
       const res = await fetch(`/api/providers/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isActive }),
       });
-      if (res.ok) {
-        setConnections(prev => prev.map(c => c.id === id ? { ...c, isActive } : c));
-      }
+      if (!res.ok) throw new Error("Failed to update connection status");
     } catch (error) {
       console.log("Error updating connection status:", error);
+      setConnections(prevConns);
+      syncProvidersCache(prevConns);
+      notify.error("Failed to update connection status");
     }
   };
 
   const handleSwapPriority = async (index1, index2) => {
     // Optimistic update state
+    const prevConns = connections;
     const newConnections = [...connections];
     [newConnections[index1], newConnections[index2]] = [newConnections[index2], newConnections[index1]];
     setConnections(newConnections);
+    syncProvidersCache(newConnections);
 
     try {
       await Promise.all([
@@ -1193,12 +1422,14 @@ export default function ProviderDetailPage() {
       ]);
     } catch (error) {
       console.log("Error swapping priority:", error);
-      await fetchConnections();
+      setConnections(prevConns);
+      syncProvidersCache(prevConns);
+      notify.error("Failed to reorder connections");
     }
   };
 
-  const selectedConnections = connections.filter((conn) => selectedConnectionIds.includes(conn.id));
-  const allSelected = connections.length > 0 && selectedConnectionIds.length === connections.length;
+  const selectedConnections = connections.filter((conn) => effectiveSelectedIds.includes(conn.id));
+  const allSelected = connections.length > 0 && effectiveSelectedIds.length === connections.length;
 
   const toggleSelectConnection = (connectionId) => {
     setSelectedConnectionIds((prev) => (
@@ -1220,10 +1451,6 @@ export default function ProviderDetailPage() {
     setSelectedConnectionIds([]);
     setBulkProxyPoolId("__none__");
   };
-
-  useEffect(() => {
-    setSelectedConnectionIds((prev) => prev.filter((id) => connections.some((conn) => conn.id === id)));
-  }, [connections]);
 
   const selectedProxySummary = (() => {
     if (selectedConnections.length === 0) return "";
@@ -1250,27 +1477,38 @@ export default function ProviderDetailPage() {
   };
 
   const applyProxyAssignments = async (assignments) => {
-    setBulkUpdatingProxy(true);
-    try {
-      let failed = 0;
-      for (const { connectionId, proxyPoolId } of assignments) {
-        try {
-          const res = await fetch(`/api/providers/${connectionId}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ proxyPoolId }),
-          });
-          if (!res.ok) failed += 1;
-        } catch (e) {
-          console.log("Error applying proxy for", connectionId, e);
-          failed += 1;
-        }
+    const prevConns = connections;
+    const assignMap = new Map(assignments.map((a) => [a.connectionId, a.proxyPoolId]));
+    const optimisticConns = prevConns.map((c) =>
+      assignMap.has(c.id)
+        ? { ...c, providerSpecificData: { ...c.providerSpecificData, proxyPoolId: assignMap.get(c.id) === "__none__" ? null : assignMap.get(c.id) } }
+        : c
+    );
+    setConnections(optimisticConns);
+    syncProvidersCache(optimisticConns);
+    setShowBulkProxyModal(false);
+
+    const results = await Promise.allSettled(
+      assignments.map(({ connectionId, proxyPoolId }) =>
+        fetch(`/api/providers/${connectionId}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ proxyPoolId }),
+        })
+      )
+    );
+    const failedIds = new Set();
+    results.forEach((r, idx) => {
+      if (r.status !== "fulfilled" || !r.value?.ok) {
+        failedIds.add(assignments[idx].connectionId);
       }
-      if (failed > 0) alert(`Updated with ${failed} failed request(s).`);
-      await fetchConnections();
-      setShowBulkProxyModal(false);
-    } finally {
-      setBulkUpdatingProxy(false);
+    });
+    if (failedIds.size > 0) {
+      const prevById = new Map(prevConns.map((c) => [c.id, c]));
+      const reconciled = optimisticConns.map((c) => (failedIds.has(c.id) ? prevById.get(c.id) || c : c));
+      setConnections(reconciled);
+      syncProvidersCache(reconciled);
+      notify.error(`Updated with ${failedIds.size} failed request(s).`);
     }
   };
 
@@ -1293,7 +1531,7 @@ export default function ProviderDetailPage() {
   };
 
 
-  const isSelected = (connectionId) => selectedConnectionIds.includes(connectionId);
+  const isSelected = (connectionId) => effectiveSelectedIds.includes(connectionId);
 
   const connectionsList = (
     <div className="flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
@@ -1327,21 +1565,27 @@ export default function ProviderDetailPage() {
                   onConfigure: () => setScheduleConnection(conn),
                 } : null}
                 onUpdateProxy={async (proxyPoolId) => {
+                  const prevConns = connections;
+                  const nextPool = proxyPoolId || null;
+                  const optimisticConns = prevConns.map((c) =>
+                    c.id === conn.id
+                      ? { ...c, providerSpecificData: { ...c.providerSpecificData, proxyPoolId: nextPool } }
+                      : c
+                  );
+                  setConnections(optimisticConns);
+                  syncProvidersCache(optimisticConns);
                   try {
                     const res = await fetch(`/api/providers/${conn.id}`, {
                       method: "PUT",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ proxyPoolId: proxyPoolId || null }),
+                      body: JSON.stringify({ proxyPoolId: nextPool }),
                     });
-                    if (res.ok) {
-                      setConnections(prev => prev.map(c =>
-                        c.id === conn.id
-                          ? { ...c, providerSpecificData: { ...c.providerSpecificData, proxyPoolId: proxyPoolId || null } }
-                          : c
-                      ));
-                    }
+                    if (!res.ok) throw new Error("Failed to update proxy");
                   } catch (error) {
                     console.log("Error updating proxy:", error);
+                    setConnections(prevConns);
+                    syncProvidersCache(prevConns);
+                    notify.error("Failed to update proxy assignment");
                   }
                 }}
                 onViewJson={isLocalhost && !isCustomProviderId(providerId) ? () => setJsonModalConnection(conn) : null}
@@ -1799,6 +2043,12 @@ export default function ProviderDetailPage() {
                       try {
                         const res = await fetch(`/api/provider-nodes/${providerId}`, { method: "DELETE" });
                         if (res.ok) {
+                          setCached("/api/provider-nodes", (prev) =>
+                            prev?.nodes ? { ...prev, nodes: prev.nodes.filter((n) => n.id !== providerId) } : prev
+                          );
+                          setCached("/api/providers", (prev) =>
+                            prev?.connections ? { ...prev, connections: prev.connections.filter((c) => c.provider !== providerId) } : prev
+                          );
                           router.push("/dashboard/providers");
                         }
                       } catch (error) {
@@ -1836,7 +2086,7 @@ export default function ProviderDetailPage() {
               )}
               {connections.length > 0 && (
                 <>
-                  {selectedConnectionIds.length > 0 && (
+                  {effectiveSelectedIds.length > 0 && (
                     <Button
                       size="sm"
                       variant="secondary"
@@ -1844,7 +2094,7 @@ export default function ProviderDetailPage() {
                       onClick={handleBulkDelete}
                       style={{ color: "var(--color-danger)" }}
                     >
-                      Delete Selected ({selectedConnectionIds.length})
+                      Delete Selected ({effectiveSelectedIds.length})
                     </Button>
                   )}
                   <Button

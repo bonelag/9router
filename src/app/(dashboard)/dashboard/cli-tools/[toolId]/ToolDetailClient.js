@@ -5,6 +5,8 @@ import Link from "next/link";
 import { CardSkeleton } from "@/shared/components";
 import { CLI_TOOLS } from "@/shared/constants/cliTools";
 import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from "@/shared/constants/models";
+import useSettingsStore from "@/store/settingsStore";
+import { getCached, fetchJsonCached } from "@/shared/utils/clientCache";
 import {
   ClaudeToolCard, CodexToolCard, DroidToolCard, OpenClawToolCard,
   HermesToolCard, DefaultToolCard, OpenCodeToolCard, CoworkToolCard,
@@ -16,45 +18,47 @@ const CLOUD_URL = process.env.NEXT_PUBLIC_CLOUD_URL;
 
 export default function ToolDetailClient({ toolId, machineId }) {
   const tool = CLI_TOOLS[toolId];
-  const [connections, setConnections] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const cachedProviders = getCached("/api/providers");
+  const cachedSettings = useSettingsStore.getState().settings;
+  const cachedTunnel = getCached("/api/tunnel/status");
+  const cachedKeys = getCached("/api/keys");
+  const hasWarmCache = !!(cachedProviders && cachedKeys);
+
+  const [connections, setConnections] = useState(() => cachedProviders?.connections || []);
+  const [loading, setLoading] = useState(() => !hasWarmCache);
   const [modelMappings, setModelMappings] = useState({});
-  const [cloudEnabled, setCloudEnabled] = useState(false);
-  const [tunnelEnabled, setTunnelEnabled] = useState(false);
-  const [tunnelPublicUrl, setTunnelPublicUrl] = useState("");
-  const [tailscaleEnabled, setTailscaleEnabled] = useState(false);
-  const [tailscaleUrl, setTailscaleUrl] = useState("");
-  const [apiKeys, setApiKeys] = useState([]);
+  const [cloudEnabled, setCloudEnabled] = useState(() => cachedSettings?.cloudEnabled || false);
+  const [tunnelEnabled, setTunnelEnabled] = useState(() => !!(cachedTunnel?.tunnel?.enabled || cachedTunnel?.tunnel?.settingsEnabled));
+  const [tunnelPublicUrl, setTunnelPublicUrl] = useState(() => cachedTunnel?.tunnel?.publicUrl || "");
+  const [tailscaleEnabled, setTailscaleEnabled] = useState(() => !!(cachedTunnel?.tailscale?.enabled || cachedTunnel?.tailscale?.settingsEnabled));
+  const [tailscaleUrl, setTailscaleUrl] = useState(() => cachedTunnel?.tailscale?.tunnelUrl || "");
+  const [apiKeys, setApiKeys] = useState(() => cachedKeys?.keys || []);
 
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
-        const [provRes, settingsRes, tunnelRes, keysRes] = await Promise.all([
-          fetch("/api/providers"),
-          fetch("/api/settings"),
-          fetch("/api/tunnel/status"),
-          fetch("/api/keys"),
+        const [provData, settingsData, tunnelData, keysData] = await Promise.all([
+          fetchJsonCached("/api/providers", { force: true }).catch(() => null),
+          useSettingsStore.getState().fetchSettings().catch(() => null),
+          fetchJsonCached("/api/tunnel/status", { force: true }).catch(() => null),
+          fetchJsonCached("/api/keys", { force: true }).catch(() => null),
         ]);
         if (!mounted) return;
-        if (provRes.ok) {
-          const data = await provRes.json();
-          setConnections(data.connections || []);
+        if (provData) {
+          setConnections(provData.connections || []);
         }
-        if (settingsRes.ok) {
-          const data = await settingsRes.json();
-          setCloudEnabled(data.cloudEnabled || false);
+        if (settingsData) {
+          setCloudEnabled(settingsData.cloudEnabled || false);
         }
-        if (tunnelRes.ok) {
-          const data = await tunnelRes.json();
-          setTunnelEnabled(!!(data.tunnel?.enabled || data.tunnel?.settingsEnabled));
-          setTunnelPublicUrl(data.tunnel?.publicUrl || "");
-          setTailscaleEnabled(!!(data.tailscale?.enabled || data.tailscale?.settingsEnabled));
-          setTailscaleUrl(data.tailscale?.tunnelUrl || "");
+        if (tunnelData) {
+          setTunnelEnabled(!!(tunnelData.tunnel?.enabled || tunnelData.tunnel?.settingsEnabled));
+          setTunnelPublicUrl(tunnelData.tunnel?.publicUrl || "");
+          setTailscaleEnabled(!!(tunnelData.tailscale?.enabled || tunnelData.tailscale?.settingsEnabled));
+          setTailscaleUrl(tunnelData.tailscale?.tunnelUrl || "");
         }
-        if (keysRes.ok) {
-          const data = await keysRes.json();
-          setApiKeys(data.keys || []);
+        if (keysData) {
+          setApiKeys(keysData.keys || []);
         }
       } catch (error) {
         console.log("Error loading tool data:", error);

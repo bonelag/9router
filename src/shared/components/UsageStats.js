@@ -3,6 +3,8 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { FREE_PROVIDERS, AI_PROVIDERS } from "@/shared/constants/providers";
+import { getCached, fetchJsonCached } from "@/shared/utils/clientCache";
+import { computeTokenSpeed, formatTokenSpeed } from "open-sse/utils/tokenSpeed.js";
 
 // Keep providers without serviceKinds (default LLM) or with "llm" in serviceKinds
 function isLLMProvider(id) {
@@ -53,18 +55,20 @@ function RecentRequests({ requests = [] }) {
         <div className="flex-1 flex items-center justify-center text-text-muted text-sm">No requests yet.</div>
       ) : (
         <div className="flex-1 overflow-y-auto">
-          <table className="w-full min-w-[300px] border-collapse text-xs">
+          <table className="w-full min-w-[340px] border-collapse text-xs">
             <thead className="sticky top-0 bg-bg z-10">
               <tr className="border-b border-border">
                 <th className="py-1.5 text-left font-semibold text-text-muted w-2"></th>
                 <th className="py-1.5 text-left font-semibold text-text-muted">Model</th>
                 <th className="py-1.5 text-right font-semibold text-text-muted whitespace-nowrap">In / Out</th>
+                <th className="py-1.5 text-right font-semibold text-text-muted whitespace-nowrap">Speed</th>
                 <th className="py-1.5 text-right font-semibold text-text-muted">When</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
               {requests.map((r, i) => {
                 const ok = !r.status || r.status === "ok" || r.status === "success";
+                const speedText = formatTokenSpeed(r.speed);
                 return (
                   <tr key={i} className="hover:bg-surface-2 transition-colors">
                     <td className="py-1.5">
@@ -75,6 +79,9 @@ function RecentRequests({ requests = [] }) {
                       <span className="text-primary">{fmt(r.promptTokens)}↑</span>
                       {" "}
                       <span className="text-success">{fmt(r.completionTokens)}↓</span>
+                    </td>
+                    <td className="py-1.5 text-right font-mono text-text-muted whitespace-nowrap">
+                      {speedText || "—"}
                     </td>
                     <td className="py-1.5 text-right text-text-muted whitespace-nowrap"><TimeAgo timestamp={r.timestamp} /></td>
                   </tr>
@@ -102,7 +109,19 @@ function sortData(dataMap, pendingMap = {}, sortBy, sortOrder) {
       const inputCost = totalTokens > 0 ? nonCachedInput * (totalCost / totalTokens) : 0;
       const cachedCost = totalTokens > 0 ? cachedTokens * (totalCost / totalTokens) : 0;
       const outputCost = totalTokens > 0 ? (data.completionTokens || 0) * (totalCost / totalTokens) : 0;
-      return { ...data, key, totalTokens, totalCost, inputCost, cachedCost, outputCost, pending: pendingMap[key] || 0 };
+      const avgSpeedVal = data.avgSpeed ?? computeTokenSpeed(data.speedTokens, data.speedDurationMs);
+      return {
+        ...data,
+        key,
+        totalTokens,
+        totalCost,
+        inputCost,
+        cachedCost,
+        outputCost,
+        avgSpeed: avgSpeedVal || 0,
+        displaySpeed: avgSpeedVal,
+        pending: pendingMap[key] || 0,
+      };
     })
     .sort((a, b) => {
       let valA = a[sortBy];
@@ -133,7 +152,7 @@ function groupDataByKey(data, keyField) {
     if (!groups[gk]) {
       groups[gk] = {
         groupKey: gk,
-        summary: { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, totalTokens: 0, cost: 0, inputCost: 0, cachedCost: 0, outputCost: 0, lastUsed: null, pending: 0 },
+        summary: { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, totalTokens: 0, cost: 0, inputCost: 0, cachedCost: 0, outputCost: 0, speedTokens: 0, speedDurationMs: 0, avgSpeed: null, lastUsed: null, pending: 0 },
         items: [],
       };
     }
@@ -147,6 +166,9 @@ function groupDataByKey(data, keyField) {
     s.inputCost += item.inputCost || 0;
     s.cachedCost += item.cachedCost || 0;
     s.outputCost += item.outputCost || 0;
+    s.speedTokens += item.speedTokens || 0;
+    s.speedDurationMs += item.speedDurationMs || 0;
+    s.avgSpeed = computeTokenSpeed(s.speedTokens, s.speedDurationMs);
     s.pending += item.pending || 0;
     if (item.lastUsed && (!s.lastUsed || new Date(item.lastUsed) > new Date(s.lastUsed))) {
       s.lastUsed = item.lastUsed;
@@ -160,6 +182,7 @@ const MODEL_COLUMNS = [
   { field: "rawModel", label: "Model" },
   { field: "provider", label: "Provider" },
   { field: "requests", label: "Requests", align: "right" },
+  { field: "avgSpeed", label: "Speed", align: "right" },
   { field: "lastUsed", label: "Last", align: "right" },
 ];
 
@@ -168,6 +191,7 @@ const ACCOUNT_COLUMNS = [
   { field: "provider", label: "Provider" },
   { field: "accountName", label: "Account" },
   { field: "requests", label: "Requests", align: "right" },
+  { field: "avgSpeed", label: "Speed", align: "right" },
   { field: "lastUsed", label: "Last", align: "right" },
 ];
 
@@ -176,6 +200,7 @@ const API_KEY_COLUMNS = [
   { field: "rawModel", label: "Model" },
   { field: "provider", label: "Provider" },
   { field: "requests", label: "Requests", align: "right" },
+  { field: "avgSpeed", label: "Speed", align: "right" },
   { field: "lastUsed", label: "Last", align: "right" },
 ];
 
@@ -184,6 +209,7 @@ const ENDPOINT_COLUMNS = [
   { field: "rawModel", label: "Model" },
   { field: "provider", label: "Provider" },
   { field: "requests", label: "Requests", align: "right" },
+  { field: "avgSpeed", label: "Speed", align: "right" },
   { field: "lastUsed", label: "Last", align: "right" },
 ];
 
@@ -203,31 +229,72 @@ const PERIODS = [
   { value: "all", label: "All" },
 ];
 
-export default function UsageStats({ period: periodProp, setPeriod: setPeriodProp, hidePeriodSelector = false } = {}) {
+const EMPTY_USAGE_STATS = {
+  totalRequests: 0,
+  totalPromptTokens: 0,
+  totalCompletionTokens: 0,
+  totalCachedTokens: 0,
+  totalCost: 0,
+  totalSpeedTokens: 0,
+  totalSpeedDurationMs: 0,
+  avgSpeed: null,
+  byProvider: {},
+  byModel: {},
+  byAccount: {},
+  byApiKey: {},
+  byEndpoint: {},
+  last10Minutes: [],
+  pending: { byModel: {}, byAccount: {} },
+  activeRequests: [],
+  recentRequests: [],
+  errorProvider: "",
+};
+
+export default function UsageStats({ period: periodProp, setPeriod: setPeriodProp, hidePeriodSelector = false, resetToken = 0 } = {}) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
   const sortBy = searchParams.get("sortBy") || "rawModel";
   const sortOrder = searchParams.get("sortOrder") || "asc";
 
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [periodLocal, setPeriodLocal] = useState("today");
+  const period = periodProp ?? periodLocal;
+  const setPeriod = setPeriodProp ?? setPeriodLocal;
+  const statsCacheKey = `${resetToken}:${period}`;
+  const initialStatsCache = getCached(`/api/usage/stats?period=${period}`);
+
+  const [statsByPeriod, setStatsByPeriod] = useState(() =>
+    initialStatsCache ? { [statsCacheKey]: initialStatsCache } : {}
+  );
+  const [lastFallbackStats, setLastFallbackStats] = useState(() => initialStatsCache || null);
+  const [liveMetrics, setLiveMetrics] = useState(null);
+  const [loading, setLoading] = useState(() => !initialStatsCache);
   const [fetching, setFetching] = useState(false);
   const [tableView, setTableView] = useState("model");
   const [viewMode, setViewMode] = useState("costs");
   const [providers, setProviders] = useState([]);
-  const [periodLocal, setPeriodLocal] = useState("today");
-  const isInitialLoad = useRef(true);
-  const hasLoadedStats = useRef(false);
-  const period = periodProp ?? periodLocal;
-  const setPeriod = setPeriodProp ?? setPeriodLocal;
+  const hasLoadedStats = useRef(!!initialStatsCache);
+  const resetTokenRef = useRef(resetToken);
+
+  useEffect(() => {
+    resetTokenRef.current = resetToken;
+  }, [resetToken]);
+
+  const stats = useMemo(() => {
+    const cachedPeriod = getCached(`/api/usage/stats?period=${period}`);
+    const base = statsByPeriod[statsCacheKey] || cachedPeriod || (resetToken > 0 ? EMPTY_USAGE_STATS : lastFallbackStats);
+    if (!base) return null;
+    const activeLive = liveMetrics && liveMetrics.token === resetToken ? liveMetrics.data : null;
+    if (!activeLive) return base;
+    return { ...base, ...activeLive };
+  }, [statsByPeriod, statsCacheKey, period, resetToken, lastFallbackStats, liveMetrics]);
 
   // Fetch connected providers once, deduplicate by provider type
   // Always include noAuth free providers (e.g. opencode) regardless of connections
   useEffect(() => {
     Promise.all([
-      fetch("/api/providers").then((r) => r.ok ? r.json() : null),
-      fetch("/api/provider-nodes").then((r) => r.ok ? r.json() : null),
+      fetchJsonCached("/api/providers").catch(() => null),
+      fetchJsonCached("/api/provider-nodes").catch(() => null),
     ])
       .then(([d, nodesData]) => {
         // Build node name lookup for custom providers
@@ -255,30 +322,25 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       .catch(() => {});
   }, []);
 
-  // Fetch filtered stats via REST when period changes
+  // Fetch filtered stats via REST when period or resetToken changes
   useEffect(() => {
-    // First load: show full spinner; subsequent: show subtle fetching indicator
-    if (isInitialLoad.current) {
-      isInitialLoad.current = false;
-      setLoading(true);
-    } else {
-      setFetching(true);
-    }
-
-    fetch(`/api/usage/stats?period=${period}`)
-      .then((r) => r.ok ? r.json() : null)
+    let active = true;
+    fetchJsonCached(`/api/usage/stats?period=${period}`, { force: true })
       .then((data) => {
-        if (data) {
-          hasLoadedStats.current = true;
-          setStats((prev) => ({ ...prev, ...data }));
-        }
+        if (!active || !data) return;
+        hasLoadedStats.current = true;
+        setStatsByPeriod((prev) => ({ ...prev, [statsCacheKey]: data }));
+        setLastFallbackStats(data);
+        setLiveMetrics(null);
       })
       .catch(() => {})
       .finally(() => {
+        if (!active) return;
         setLoading(false);
         setFetching(false);
       });
-  }, [period]);
+    return () => { active = false; };
+  }, [period, resetToken, statsCacheKey]);
 
   // SSE connection - real-time updates for activeRequests + recentRequests only
   useEffect(() => {
@@ -288,15 +350,14 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       try {
         const data = JSON.parse(e.data);
         // Always merge only real-time fields, never overwrite full stats from REST
-        setStats((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
+        setLiveMetrics({
+          token: resetTokenRef.current,
+          data: {
             activeRequests: data.activeRequests,
             recentRequests: data.recentRequests,
             errorProvider: data.errorProvider,
             pending: data.pending,
-          };
+          },
         });
         if (hasLoadedStats.current) setLoading(false);
       } catch (err) {
@@ -335,6 +396,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
             <>
               <td className="px-3 py-2.5 text-text-muted">—</td>
               <td className="px-3 py-2.5 text-right">{fmt(group.summary.requests)}</td>
+              <td className="px-3 py-2.5 text-right font-mono text-text-muted whitespace-nowrap">{formatTokenSpeed(group.summary.avgSpeed) || "—"}</td>
               <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(group.summary.lastUsed)}</td>
             </>
           ),
@@ -343,6 +405,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
               <td title={item.rawModel} className={`px-3 py-2.5 font-medium transition-colors ${item.pending > 0 ? "text-primary" : ""}`}>{item.rawModel}</td>
               <td className="px-3 py-2.5"><Badge variant={item.pending > 0 ? "primary" : "neutral"} size="sm">{item.provider}</Badge></td>
               <td className="px-3 py-2.5 text-right">{fmt(item.requests)}</td>
+              <td className="px-3 py-2.5 text-right font-mono text-text-muted whitespace-nowrap">{formatTokenSpeed(item.displaySpeed) || "—"}</td>
               <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(item.lastUsed)}</td>
             </>
           ),
@@ -369,6 +432,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
               <td className="px-3 py-2.5 text-text-muted">—</td>
               <td className="px-3 py-2.5 text-text-muted">—</td>
               <td className="px-3 py-2.5 text-right">{fmt(group.summary.requests)}</td>
+              <td className="px-3 py-2.5 text-right font-mono text-text-muted whitespace-nowrap">{formatTokenSpeed(group.summary.avgSpeed) || "—"}</td>
               <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(group.summary.lastUsed)}</td>
             </>
           ),
@@ -378,6 +442,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
               <td title={item.rawModel} className={`px-3 py-2.5 font-medium transition-colors ${item.pending > 0 ? "text-primary" : ""}`}>{item.rawModel}</td>
               <td className="px-3 py-2.5"><Badge variant={item.pending > 0 ? "primary" : "neutral"} size="sm">{item.provider}</Badge></td>
               <td className="px-3 py-2.5 text-right">{fmt(item.requests)}</td>
+              <td className="px-3 py-2.5 text-right font-mono text-text-muted whitespace-nowrap">{formatTokenSpeed(item.displaySpeed) || "—"}</td>
               <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(item.lastUsed)}</td>
             </>
           ),
@@ -394,6 +459,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
               <td className="px-3 py-2.5 text-text-muted">—</td>
               <td className="px-3 py-2.5 text-text-muted">—</td>
               <td className="px-3 py-2.5 text-right">{fmt(group.summary.requests)}</td>
+              <td className="px-3 py-2.5 text-right font-mono text-text-muted whitespace-nowrap">{formatTokenSpeed(group.summary.avgSpeed) || "—"}</td>
               <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(group.summary.lastUsed)}</td>
             </>
           ),
@@ -403,6 +469,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
               <td title={item.rawModel} className="px-3 py-2.5">{item.rawModel}</td>
               <td className="px-3 py-2.5"><Badge variant="neutral" size="sm">{item.provider}</Badge></td>
               <td className="px-3 py-2.5 text-right">{fmt(item.requests)}</td>
+              <td className="px-3 py-2.5 text-right font-mono text-text-muted whitespace-nowrap">{formatTokenSpeed(item.displaySpeed) || "—"}</td>
               <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(item.lastUsed)}</td>
             </>
           ),
@@ -420,6 +487,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
               <td className="px-3 py-2.5 text-text-muted">—</td>
               <td className="px-3 py-2.5 text-text-muted">—</td>
               <td className="px-3 py-2.5 text-right">{fmt(group.summary.requests)}</td>
+              <td className="px-3 py-2.5 text-right font-mono text-text-muted whitespace-nowrap">{formatTokenSpeed(group.summary.avgSpeed) || "—"}</td>
               <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(group.summary.lastUsed)}</td>
             </>
           ),
@@ -429,6 +497,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
               <td title={item.rawModel} className="px-3 py-2.5">{item.rawModel}</td>
               <td className="px-3 py-2.5"><Badge variant="neutral" size="sm">{item.provider}</Badge></td>
               <td className="px-3 py-2.5 text-right">{fmt(item.requests)}</td>
+              <td className="px-3 py-2.5 text-right font-mono text-text-muted whitespace-nowrap">{formatTokenSpeed(item.displaySpeed) || "—"}</td>
               <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(item.lastUsed)}</td>
             </>
           ),
@@ -485,7 +554,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       )}
 
       {/* Token / Cost chart - sync period */}
-      {loading ? spinner : <UsageChart period={period} />}
+      {loading ? spinner : <UsageChart period={period} resetToken={resetToken} />}
 
       {/* Provider and model breakdown charts */}
       {!loading && (stats.byProvider || stats.byModel) && (

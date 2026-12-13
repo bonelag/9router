@@ -4,23 +4,52 @@ import { DEFAULT_LOCALE } from "./config";
 import { getPreferredLocale } from "./preference";
 
 let translationMap = {};
+let hasTranslationEntries = false;
 let currentLocale = DEFAULT_LOCALE;
 let reloadCallbacks = [];
+const localeTranslationsCache = new Map();
+const inFlightLocaleFetches = new Map();
+let observerInstance = null;
+let isTranslating = false;
 
-// Load translation map
+// Load translation map with in-memory cache + in-flight deduplication
 async function loadTranslations(locale) {
-  if (locale === "en") {
+  if (!locale || locale === "en") {
     translationMap = {};
+    hasTranslationEntries = false;
     return;
   }
-  
-  try {
-    const response = await fetch(`/i18n/literals/${locale}.json`);
-    translationMap = await response.json();
-  } catch (err) {
-    console.error("Failed to load translations:", err);
-    translationMap = {};
+
+  if (localeTranslationsCache.has(locale)) {
+    translationMap = localeTranslationsCache.get(locale);
+    hasTranslationEntries = Object.keys(translationMap).length > 0;
+    return;
   }
+
+  if (inFlightLocaleFetches.has(locale)) {
+    translationMap = await inFlightLocaleFetches.get(locale);
+    hasTranslationEntries = Object.keys(translationMap).length > 0;
+    return;
+  }
+
+  const fetchPromise = (async () => {
+    try {
+      const response = await fetch(`/i18n/literals/${locale}.json`);
+      const data = await response.json();
+      const map = data && typeof data === "object" ? data : {};
+      localeTranslationsCache.set(locale, map);
+      return map;
+    } catch (err) {
+      console.error("Failed to load translations:", err);
+      return {};
+    } finally {
+      inFlightLocaleFetches.delete(locale);
+    }
+  })();
+
+  inFlightLocaleFetches.set(locale, fetchPromise);
+  translationMap = await fetchPromise;
+  hasTranslationEntries = Object.keys(translationMap).length > 0;
 }
 
 // Attributes translated in place; text nodes alone miss tooltips, placeholders
@@ -43,14 +72,28 @@ export function translate(text) {
   return text.slice(0, start) + hit + text.slice(start + core.length);
 }
 
+function hasActiveTranslations() {
+  return currentLocale !== "en" && hasTranslationEntries;
+}
+
+function withMutationGuard(fn) {
+  isTranslating = true;
+  try {
+    return fn();
+  } finally {
+    if (observerInstance) {
+      observerInstance.takeRecords();
+    }
+    isTranslating = false;
+  }
+}
+
 // Translate one attribute, remembering its source value so locale switches and
 // React re-renders stay idempotent.
-function processAttribute(element, name) {
+function processAttribute(element, name, skipAncestorCheck = false) {
   if (!element || typeof element.hasAttribute !== "function" || !element.hasAttribute(name)) return;
 
-  for (let el = element; el; el = el.parentElement) {
-    if (el.hasAttribute && el.hasAttribute("data-i18n-skip")) return;
-  }
+  if (!skipAncestorCheck && element.closest?.("[data-i18n-skip]")) return;
 
   const current = element.getAttribute(name);
   if (!current || !current.trim()) return;
@@ -92,8 +135,18 @@ export function onLocaleChange(callback) {
   };
 }
 
+const SKIP_SUBTREE_TAGS = new Set([
+  "script", "style", "code", "pre", "noscript", "template",
+]);
+
+const SKIP_TEXT_PARENT_TAGS = new Set([
+  "script", "style", "code", "pre",
+  "colgroup", "table", "thead", "tbody", "tfoot", "tr",
+  "select", "datalist", "optgroup",
+]);
+
 // Process text node
-function processTextNode(node) {
+function processTextNode(node, skipAncestorCheck = false) {
   const current = node.nodeValue;
   if (!current || !current.trim()) return;
 
@@ -102,27 +155,15 @@ function processTextNode(node) {
   if (!parent) return;
 
   // Skip if parent or any ancestor has data-i18n-skip attribute
-  let element = parent;
-  while (element) {
-    if (element.hasAttribute && element.hasAttribute('data-i18n-skip')) {
-      return;
-    }
-    element = element.parentElement;
+  if (!skipAncestorCheck && parent.closest?.("[data-i18n-skip]")) {
+    return;
   }
 
   // Icon font ligatures carry their glyph name as text; never translate those.
   if (parent.classList && parent.classList.contains("material-symbols-outlined")) return;
 
   const tagName = parent.tagName?.toLowerCase();
-
-  // Skip elements that don't allow text nodes
-  const skipTags = [
-    "script", "style", "code", "pre",
-    "colgroup", "table", "thead", "tbody", "tfoot", "tr",
-    "select", "datalist", "optgroup"
-  ];
-
-  if (skipTags.includes(tagName)) return;
+  if (SKIP_TEXT_PARENT_TAGS.has(tagName)) return;
 
   // React reuses text nodes and rewrites their value on re-render (a
   // characterData mutation, no childList event). When the current value is
@@ -145,73 +186,142 @@ function processTextNode(node) {
   }
 }
 
-// Process all text nodes in element
-function processElement(element) {
+// Single-pass element + text subtree walker rejecting [data-i18n-skip] and non-translatable blocks
+function processElement(element, { allowWhenEnglish = false } = {}) {
   if (!element) return;
-  
-  const walker = document.createTreeWalker(
-    element,
-    NodeFilter.SHOW_TEXT,
-    null,
-    false
-  );
-  
-  let node;
-  const nodesToProcess = [];
-  
-  // Collect all nodes first to avoid live collection issues
-  while ((node = walker.nextNode())) {
-    nodesToProcess.push(node);
-  }
-  
-  // Process collected nodes
-  nodesToProcess.forEach(processTextNode);
+  if (!allowWhenEnglish && !hasActiveTranslations()) return;
+  if (element.closest?.("[data-i18n-skip]")) return;
 
-  // Attributes on the root and every descendant
-  TRANSLATABLE_ATTRIBUTES.forEach((attr) => processAttribute(element, attr));
-  if (element.querySelectorAll) {
-    const selector = TRANSLATABLE_ATTRIBUTES.map((attr) => `[${attr}]`).join(",");
-    element.querySelectorAll(selector).forEach((el) => {
-      TRANSLATABLE_ATTRIBUTES.forEach((attr) => processAttribute(el, attr));
-    });
-  }
+  withMutationGuard(() => {
+    for (let i = 0; i < TRANSLATABLE_ATTRIBUTES.length; i++) {
+      processAttribute(element, TRANSLATABLE_ATTRIBUTES[i], true);
+    }
+
+    const walker = document.createTreeWalker(
+      element,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      {
+        acceptNode(node) {
+          if (node.nodeType === Node.ELEMENT_NODE) {
+            if (node.hasAttribute?.("data-i18n-skip")) return NodeFilter.FILTER_REJECT;
+            const tag = node.tagName?.toLowerCase();
+            if (SKIP_SUBTREE_TAGS.has(tag)) return NodeFilter.FILTER_REJECT;
+            return NodeFilter.FILTER_ACCEPT;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      }
+    );
+
+    const textNodes = [];
+    const attrElements = [];
+    let currentNode;
+    while ((currentNode = walker.nextNode())) {
+      if (currentNode.nodeType === Node.TEXT_NODE) {
+        if (currentNode.nodeValue && currentNode.nodeValue.trim()) {
+          textNodes.push(currentNode);
+        }
+      } else if (currentNode !== element) {
+        for (let i = 0; i < TRANSLATABLE_ATTRIBUTES.length; i++) {
+          if (currentNode.hasAttribute(TRANSLATABLE_ATTRIBUTES[i])) {
+            attrElements.push(currentNode);
+            break;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < textNodes.length; i++) {
+      processTextNode(textNodes[i], true);
+    }
+    for (let i = 0; i < attrElements.length; i++) {
+      const el = attrElements[i];
+      for (let j = 0; j < TRANSLATABLE_ATTRIBUTES.length; j++) {
+        processAttribute(el, TRANSLATABLE_ATTRIBUTES[j], true);
+      }
+    }
+  });
 }
 
 // Initialize runtime i18n
 export async function initRuntimeI18n() {
   if (typeof window === "undefined") return;
-  
+
   currentLocale = getPreferredLocale();
   await loadTranslations(currentLocale);
-  
-  // Process existing DOM
-  processElement(document.body);
-  
+
+  // Process existing DOM only when an active non-English dictionary exists
+  if (hasActiveTranslations() && document.body) {
+    processElement(document.body);
+  }
+
+  if (observerInstance || !document.body) return;
+
   // Watch for new nodes AND in-place text rewrites. React reuses text nodes on
   // re-render (only nodeValue changes → a characterData mutation with no
   // childList event), so observing childList alone leaves later-updated labels
   // untranslated.
-  const observer = new MutationObserver((mutations) => {
-    mutations.forEach((mutation) => {
+  observerInstance = new MutationObserver((mutations) => {
+    if (isTranslating || !hasActiveTranslations()) return;
+
+    const textTargets = new Set();
+    const attrTargets = new Map();
+    const addedRoots = new Set();
+
+    for (let i = 0; i < mutations.length; i++) {
+      const mutation = mutations[i];
       if (mutation.type === "characterData") {
-        processTextNode(mutation.target);
-        return;
+        textTargets.add(mutation.target);
+        continue;
       }
       if (mutation.type === "attributes") {
-        processAttribute(mutation.target, mutation.attributeName);
-        return;
-      }
-      mutation.addedNodes.forEach((node) => {
-        if (node.nodeType === Node.ELEMENT_NODE) {
-          processElement(node);
-        } else if (node.nodeType === Node.TEXT_NODE) {
-          processTextNode(node);
+        let attrs = attrTargets.get(mutation.target);
+        if (!attrs) {
+          attrs = new Set();
+          attrTargets.set(mutation.target, attrs);
         }
+        attrs.add(mutation.attributeName);
+        continue;
+      }
+      const added = mutation.addedNodes;
+      for (let j = 0; j < added.length; j++) {
+        const node = added[j];
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          addedRoots.add(node);
+        } else if (node.nodeType === Node.TEXT_NODE) {
+          textTargets.add(node);
+        }
+      }
+    }
+
+    // Drop element roots that are descendants of another added root in the same commit
+    const topRoots = [];
+    if (addedRoots.size > 0) {
+      addedRoots.forEach((root) => {
+        let parent = root.parentElement;
+        while (parent) {
+          if (addedRoots.has(parent)) return;
+          parent = parent.parentElement;
+        }
+        topRoots.push(root);
+      });
+    }
+
+    withMutationGuard(() => {
+      for (let i = 0; i < topRoots.length; i++) {
+        processElement(topRoots[i]);
+      }
+      textTargets.forEach((node) => {
+        if (node.isConnected) processTextNode(node);
+      });
+      attrTargets.forEach((attrs, el) => {
+        if (!el.isConnected) return;
+        attrs.forEach((attr) => processAttribute(el, attr));
       });
     });
   });
-  
-  observer.observe(document.body, {
+
+  observerInstance.observe(document.body, {
     childList: true,
     subtree: true,
     characterData: true,
@@ -220,15 +330,31 @@ export async function initRuntimeI18n() {
   });
 }
 
+// Lightweight pass for client route transitions without refetching or forcing React rerenders
+export function translateNewContent() {
+  if (typeof window === "undefined" || !document.body) return;
+  if (!hasActiveTranslations()) return;
+  processElement(document.body);
+}
+
 // Reload translations when locale changes
 export async function reloadTranslations() {
   currentLocale = getPreferredLocale();
   await loadTranslations(currentLocale);
-  
-  // Notify all registered callbacks
+
+  // Notify all registered callbacks (only needed on genuine locale switch)
   reloadCallbacks.forEach(callback => callback());
-  
-  // Restore attributes to their source text, then translate from scratch
-  restoreAttributes();
-  processElement(document.body);
+
+  if (typeof document !== "undefined" && document.body) {
+    withMutationGuard(() => {
+      // Restore attributes to their source text, then translate (or restore English text nodes)
+      restoreAttributes();
+      processElement(document.body, { allowWhenEnglish: true });
+    });
+  }
+}
+
+export function __clearLocaleCacheForTests() {
+  localeTranslationsCache.clear();
+  inFlightLocaleFetches.clear();
 }

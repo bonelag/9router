@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { Badge, Button, Card, CardSkeleton, Input, Modal, Toggle, ConfirmModal } from "@/shared/components";
 import { useNotificationStore } from "@/store/notificationStore";
+import { getCached, setCached, invalidateCache, fetchJsonCached } from "@/shared/utils/clientCache";
 import { filterProxyPools, getVisibleProxyPoolSelection, updateProxyPoolSelection } from "@/shared/utils/proxyPoolSelection";
 
 function getStatusVariant(status) {
@@ -29,8 +30,9 @@ function normalizeFormData(data = {}) {
 }
 
 export default function ProxyPoolsPage() {
-  const [proxyPools, setProxyPools] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const cachedPoolsData = getCached("/api/proxy-pools?includeUsage=true");
+  const [proxyPools, setProxyPools] = useState(() => cachedPoolsData?.proxyPools || []);
+  const [loading, setLoading] = useState(() => !cachedPoolsData);
   const [showFormModal, setShowFormModal] = useState(false);
   const [showBatchImportModal, setShowBatchImportModal] = useState(false);
   const [showVercelModal, setShowVercelModal] = useState(false);
@@ -77,11 +79,11 @@ export default function ProxyPoolsPage() {
 
   const fetchProxyPools = useCallback(async () => {
     try {
-      const res = await fetch("/api/proxy-pools?includeUsage=true", { cache: "no-store" });
-      const data = await res.json();
-      if (res.ok) {
-        setProxyPools(data.proxyPools || []);
-      }
+      const data = await fetchJsonCached("/api/proxy-pools?includeUsage=true", {
+        force: true,
+        fetchOptions: { cache: "no-store" },
+      });
+      setProxyPools(data?.proxyPools || []);
     } catch (error) {
       console.log("Error fetching proxy pools:", error);
     } finally {
@@ -90,8 +92,24 @@ export default function ProxyPoolsPage() {
   }, []);
 
   useEffect(() => {
-    fetchProxyPools();
-  }, [fetchProxyPools]);
+    let active = true;
+    fetchJsonCached("/api/proxy-pools?includeUsage=true", {
+      force: true,
+      fetchOptions: { cache: "no-store" },
+    })
+      .then((data) => {
+        if (active && data) {
+          setProxyPools(data.proxyPools || []);
+        }
+      })
+      .catch((error) => {
+        console.log("Error fetching proxy pools:", error);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
 
   const resetForm = () => {
     setEditingProxyPool(null);
@@ -125,21 +143,64 @@ export default function ProxyPoolsPage() {
 
     if (!payload.name || !payload.proxyUrl) return;
 
+    const editingTarget = editingProxyPool;
+    const prevPools = proxyPools;
+
+    if (editingTarget) {
+      const optimisticPools = prevPools.map((p) => (p.id === editingTarget.id ? { ...p, ...payload } : p));
+      setProxyPools(optimisticPools);
+      setCached("/api/proxy-pools?includeUsage=true", { proxyPools: optimisticPools });
+      invalidateCache("/api/proxy-pools?isActive=true");
+      closeFormModal();
+      notify.success("Proxy pool updated");
+
+      try {
+        const res = await fetch(`/api/proxy-pools/${editingTarget.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Failed to save proxy pool");
+        if (data?.proxyPool) {
+          setProxyPools((prev) => {
+            const next = prev.map((p) => (p.id === editingTarget.id ? { ...p, ...data.proxyPool } : p));
+            setCached("/api/proxy-pools?includeUsage=true", { proxyPools: next });
+            return next;
+          });
+        }
+      } catch (error) {
+        console.log("Error saving proxy pool:", error);
+        setProxyPools(prevPools);
+        setCached("/api/proxy-pools?includeUsage=true", { proxyPools: prevPools });
+        notify.error(error?.message || "Failed to save proxy pool");
+      }
+      return;
+    }
+
     setSaving(true);
     try {
-      const isEdit = !!editingProxyPool;
-      const res = await fetch(isEdit ? `/api/proxy-pools/${editingProxyPool.id}` : "/api/proxy-pools", {
-        method: isEdit ? "PUT" : "POST",
+      const res = await fetch("/api/proxy-pools", {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      const data = await res.json().catch(() => ({}));
 
       if (res.ok) {
-        await fetchProxyPools();
+        if (data?.proxyPool) {
+          setProxyPools((prev) => {
+            const next = [...prev, data.proxyPool];
+            setCached("/api/proxy-pools?includeUsage=true", { proxyPools: next });
+            return next;
+          });
+        } else {
+          fetchProxyPools();
+        }
+        invalidateCache("/api/proxy-pools?isActive=true");
         closeFormModal();
-        notify.success(editingProxyPool ? "Proxy pool updated" : "Proxy pool created");
+        notify.success("Proxy pool created");
       } else {
-        const data = await res.json();
         notify.error(data.error || "Failed to save proxy pool");
       }
     } catch (error) {
@@ -155,15 +216,22 @@ export default function ProxyPoolsPage() {
       message: `Delete proxy pool "${proxyPool.name}"?`,
       onConfirm: async () => {
         setConfirmState(null);
+        const prevPools = proxyPools;
+        const nextPools = prevPools.filter((item) => item.id !== proxyPool.id);
+        setProxyPools(nextPools);
+        setCached("/api/proxy-pools?includeUsage=true", { proxyPools: nextPools });
+        invalidateCache("/api/proxy-pools?isActive=true");
+
         try {
           const res = await fetch(`/api/proxy-pools/${proxyPool.id}`, { method: "DELETE" });
           if (res.ok) {
-            setProxyPools((prev) => prev.filter((item) => item.id !== proxyPool.id));
             notify.success("Proxy pool deleted");
             return;
           }
 
-          const data = await res.json();
+          setProxyPools(prevPools);
+          setCached("/api/proxy-pools?includeUsage=true", { proxyPools: prevPools });
+          const data = await res.json().catch(() => ({}));
           if (res.status === 409) {
             notify.warning(`Cannot delete: ${data.boundConnectionCount || 0} connection(s) are still using this pool.`);
           } else {
@@ -171,6 +239,8 @@ export default function ProxyPoolsPage() {
           }
         } catch (error) {
           console.log("Error deleting proxy pool:", error);
+          setProxyPools(prevPools);
+          setCached("/api/proxy-pools?includeUsage=true", { proxyPools: prevPools });
           notify.error("Failed to delete proxy pool");
         }
       }
@@ -200,7 +270,11 @@ export default function ProxyPoolsPage() {
 
   const handleToggleActive = async (pool) => {
     const next = !pool.isActive;
-    setProxyPools((prev) => prev.map((p) => p.id === pool.id ? { ...p, isActive: next } : p));
+    const prevPools = proxyPools;
+    const updatedPools = prevPools.map((p) => (p.id === pool.id ? { ...p, isActive: next } : p));
+    setProxyPools(updatedPools);
+    setCached("/api/proxy-pools?includeUsage=true", { proxyPools: updatedPools });
+    invalidateCache("/api/proxy-pools?isActive=true");
     try {
       const res = await fetch(`/api/proxy-pools/${pool.id}`, {
         method: "PUT",
@@ -208,12 +282,14 @@ export default function ProxyPoolsPage() {
         body: JSON.stringify({ isActive: next }),
       });
       if (!res.ok) {
-        setProxyPools((prev) => prev.map((p) => p.id === pool.id ? { ...p, isActive: pool.isActive } : p));
+        setProxyPools(prevPools);
+        setCached("/api/proxy-pools?includeUsage=true", { proxyPools: prevPools });
         notify.error("Failed to update active state");
       }
     } catch (error) {
       console.log("Error toggling active:", error);
-      setProxyPools((prev) => prev.map((p) => p.id === pool.id ? { ...p, isActive: pool.isActive } : p));
+      setProxyPools(prevPools);
+      setCached("/api/proxy-pools?includeUsage=true", { proxyPools: prevPools });
     }
   };
 
@@ -235,24 +311,38 @@ export default function ProxyPoolsPage() {
   const bulkSetActive = async (isActive) => {
     const targets = selectedIds.length > 0 ? selectedIds : visiblePools.map((p) => p.id);
     if (targets.length === 0) return;
-    setBulkBusy(true);
-    try {
-      let ok = 0; let failed = 0;
-      for (const id of targets) {
-        try {
-          const res = await fetch(`/api/proxy-pools/${id}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ isActive }),
-          });
-          if (res.ok) ok += 1; else failed += 1;
-        } catch { failed += 1; }
-      }
-      await fetchProxyPools();
-      notify.success(`${isActive ? "Activated" : "Deactivated"} ${ok}${failed ? `, failed ${failed}` : ""}`);
-    } finally {
-      setBulkBusy(false);
+
+    const targetSet = new Set(targets);
+    const prevPools = proxyPools;
+    const optimisticPools = prevPools.map((p) => (targetSet.has(p.id) ? { ...p, isActive } : p));
+    setProxyPools(optimisticPools);
+    setCached("/api/proxy-pools?includeUsage=true", { proxyPools: optimisticPools });
+    invalidateCache("/api/proxy-pools?isActive=true");
+
+    const results = await Promise.allSettled(
+      targets.map((id) =>
+        fetch(`/api/proxy-pools/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isActive }),
+        })
+      )
+    );
+    let ok = 0;
+    const failedIds = new Set();
+    results.forEach((r, idx) => {
+      if (r.status === "fulfilled" && r.value?.ok) ok += 1;
+      else failedIds.add(targets[idx]);
+    });
+    if (failedIds.size > 0) {
+      const prevById = new Map(prevPools.map((p) => [p.id, p]));
+      setProxyPools((prev) => {
+        const reconciled = prev.map((p) => (failedIds.has(p.id) ? prevById.get(p.id) || p : p));
+        setCached("/api/proxy-pools?includeUsage=true", { proxyPools: reconciled });
+        return reconciled;
+      });
     }
+    notify.success(`${isActive ? "Activated" : "Deactivated"} ${ok}${failedIds.size ? `, failed ${failedIds.size}` : ""}`);
   };
 
   const bulkDelete = async () => {
@@ -263,24 +353,38 @@ export default function ProxyPoolsPage() {
       onConfirm: async () => {
         // A pending test can change a pool's status while confirmation is open.
         const targets = getVisibleProxyPoolSelection(visiblePoolsRef.current, selectedIds);
+        const targetSet = new Set(targets);
+        const prevPools = proxyPools;
         setConfirmState(null);
-        setBulkBusy(true);
-        try {
-          let ok = 0; let blocked = 0; let failed = 0;
-          for (const id of targets) {
-            try {
-              const res = await fetch(`/api/proxy-pools/${id}`, { method: "DELETE" });
-              if (res.ok) ok += 1;
-              else if (res.status === 409) blocked += 1;
-              else failed += 1;
-            } catch { failed += 1; }
+        setProxyPools(prevPools.filter((p) => !targetSet.has(p.id)));
+        setCached("/api/proxy-pools?includeUsage=true", { proxyPools: prevPools.filter((p) => !targetSet.has(p.id)) });
+        invalidateCache("/api/proxy-pools?isActive=true");
+        clearSelection();
+
+        const results = await Promise.allSettled(
+          targets.map((id) => fetch(`/api/proxy-pools/${id}`, { method: "DELETE" }))
+        );
+        let ok = 0; let blocked = 0; let failed = 0;
+        const restoreIds = new Set();
+        results.forEach((r, idx) => {
+          const id = targets[idx];
+          if (r.status === "fulfilled" && r.value?.ok) {
+            ok += 1;
+          } else if (r.status === "fulfilled" && r.value?.status === 409) {
+            blocked += 1;
+            restoreIds.add(id);
+          } else {
+            failed += 1;
+            restoreIds.add(id);
           }
-          await fetchProxyPools();
-          clearSelection();
-          notify.success(`Deleted ${ok}${blocked ? `, ${blocked} bound` : ""}${failed ? `, ${failed} failed` : ""}`);
-        } finally {
-          setBulkBusy(false);
+        });
+        if (restoreIds.size > 0) {
+          const deletedOk = new Set(targets.filter((id) => !restoreIds.has(id)));
+          const reconciled = prevPools.filter((p) => !deletedOk.has(p.id));
+          setProxyPools(reconciled);
+          setCached("/api/proxy-pools?includeUsage=true", { proxyPools: reconciled });
         }
+        notify.success(`Deleted ${ok}${blocked ? `, ${blocked} bound` : ""}${failed ? `, ${failed} failed` : ""}`);
       }
     });
   };
@@ -325,33 +429,40 @@ export default function ProxyPoolsPage() {
         message: `Alive: ${alive}, Dead: ${deadIds.length}.\n\nDisable ${deadIds.length} dead proxies?`,
         onConfirm: async () => {
           setConfirmState(null);
-          setBulkBusy(true);
-          try {
-            for (const id of deadIds) {
-              try {
-                await fetch(`/api/proxy-pools/${id}`, {
-                  method: "PUT",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ isActive: false }),
-                });
-              } catch {}
-            }
-            await fetchProxyPools();
-            notify.success(`Disabled ${deadIds.length} dead proxies`);
-          } finally {
-            setBulkBusy(false);
+          const deadSet = new Set(deadIds);
+          const prevPools = proxyPools;
+          setProxyPools((prev) => {
+            const next = prev.map((p) => (deadSet.has(p.id) ? { ...p, isActive: false } : p));
+            setCached("/api/proxy-pools?includeUsage=true", { proxyPools: next });
+            return next;
+          });
+          invalidateCache("/api/proxy-pools?isActive=true");
+          const results = await Promise.allSettled(
+            deadIds.map((id) =>
+              fetch(`/api/proxy-pools/${id}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ isActive: false }),
+              })
+            )
+          );
+          const disabledCount = results.filter((r) => r.status === "fulfilled" && r.value?.ok).length;
+          if (disabledCount < deadIds.length) {
+            const okIds = new Set(deadIds.filter((_, idx) => results[idx].status === "fulfilled" && results[idx].value?.ok));
+            const prevById = new Map(prevPools.map((p) => [p.id, p]));
+            setProxyPools((prev) => {
+              const next = prev.map((p) => (deadSet.has(p.id) && !okIds.has(p.id) ? prevById.get(p.id) || p : p));
+              setCached("/api/proxy-pools?includeUsage=true", { proxyPools: next });
+              return next;
+            });
           }
+          notify.success(`Disabled ${disabledCount} dead proxies`);
         }
       });
     } else {
       notify.success(`Health check done. Alive: ${alive}, Dead: ${deadIds.length}`);
     }
   };
-
-  // Cleanup selectedIds when pools change
-  useEffect(() => {
-    setSelectedIds((prev) => prev.filter((id) => proxyPools.some((p) => p.id === id)));
-  }, [proxyPools]);
 
   const openBatchImportModal = () => {
     setBatchImportText("");
@@ -993,7 +1104,7 @@ export default function ProxyPoolsPage() {
             value={cloudflareForm.apiToken}
             onChange={(e) => setCloudflareForm((prev) => ({ ...prev, apiToken: e.target.value }))}
             placeholder="your-cloudflare-api-token"
-            hint={<>Requires "Workers Scripts: Edit" permission. <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Get token →</a></>}
+            hint={<>Requires &quot;Workers Scripts: Edit&quot; permission. <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Get token →</a></>}
             type="password"
           />
           <Input

@@ -5,28 +5,19 @@ import { resolveCliApiKey } from "../resolveApiKey.js";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
-import { exec } from "child_process";
-import { promisify } from "util";
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 import { parseTOML, stringifyTOML } from "confbox";
-
-const execAsync = promisify(exec);
 
 const getCodewhaleDir = () => path.join(os.homedir(), ".codewhale");
 const getCodewhaleConfigPath = () => path.join(getCodewhaleDir(), "config.toml");
 
 const checkCodewhaleInstalled = async () => {
-  const isWindows = os.platform() === "win32";
+  if (await findExecutableInPath("codewhale")) return true;
   try {
-    const command = isWindows ? "where codewhale" : "which codewhale";
-    await execAsync(command, { windowsHide: true });
+    await fs.access(getCodewhaleConfigPath());
     return true;
   } catch {
-    try {
-      await fs.access(getCodewhaleConfigPath());
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 };
 
@@ -72,6 +63,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  invalidateCliStatusesCache();
   let rawBody;
   try {
     rawBody = await request.json();
@@ -118,6 +110,7 @@ export async function POST(request) {
 }
 
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     const configPath = getCodewhaleConfigPath();
     let existing = {};

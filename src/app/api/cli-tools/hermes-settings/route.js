@@ -1,10 +1,9 @@
 "use server";
 
 import { NextResponse } from "next/server";
-import { exec } from "child_process";
-import { promisify } from "util";
 import fs from "fs/promises";
 import os from "os";
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 
 import {
   buildModelBlock,
@@ -28,8 +27,6 @@ import {
   removeStt9Router,
 } from "./hermesYaml.js";
 import { resolveHermesHome, listProfiles, dirExists } from "./hermesProfiles.js";
-
-const execAsync = promisify(exec);
 
 const PROVIDER_NAME = "9router";
 const API_KEY_ENV = "OPENAI_API_KEY";
@@ -88,18 +85,12 @@ const writeHomeEnv = async (home, apiKey) => {
 };
 
 const checkHermesInstalled = async () => {
+  if (await findExecutableInPath("hermes")) return true;
   try {
-    const isWindows = os.platform() === "win32";
-    const command = isWindows ? "where hermes" : "which hermes";
-    await execAsync(command, { windowsHide: true });
+    await fs.access(resolveHermesHome(null).configPath);
     return true;
   } catch {
-    try {
-      await fs.access(resolveHermesHome(null).configPath);
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 };
 
@@ -191,6 +182,7 @@ const applyToAllProfiles = async ({ normalizedBaseUrl, apiKey, model }) => {
 };
 
 export async function POST(request) {
+  invalidateCliStatusesCache();
   try {
     const body = await request.json();
     const { baseUrl, apiKey, model, selections, audio } = body;
@@ -268,6 +260,7 @@ export async function POST(request) {
 }
 
 export async function DELETE(request) {
+  invalidateCliStatusesCache();
   try {
     let body = null;
     if (request && typeof request.json === "function") {

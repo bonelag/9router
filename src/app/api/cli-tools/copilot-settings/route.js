@@ -2,6 +2,7 @@
 
 import { NextResponse } from "next/server";
 import { resolveCliApiKey } from "../resolveApiKey.js";
+import { invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
@@ -63,6 +64,7 @@ export async function GET() {
 
 // POST - Apply 9Router config to chatLanguageModels.json
 export async function POST(request) {
+  invalidateCliStatusesCache();
   try {
     const { baseUrl, apiKey, models } = await request.json();
 
@@ -122,6 +124,7 @@ export async function POST(request) {
 
 // DELETE - Remove 9Router entry from chatLanguageModels.json
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     const configPath = getConfigPath();
 

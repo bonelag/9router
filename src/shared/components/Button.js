@@ -51,7 +51,7 @@ export default function Button({
       type={type}
       className={cn(
         "lg-btn inline-flex items-center justify-center gap-2 font-semibold cursor-pointer whitespace-nowrap",
-        "transition-all duration-150 ease-out",
+        "transition-[background-color,border-color,color,opacity,transform] duration-100 ease-out",
         "active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100",
         variants[variant],
         sizes[size],

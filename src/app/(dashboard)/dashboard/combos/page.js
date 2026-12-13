@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
+import Link from "next/link";
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -11,6 +12,9 @@ import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
 import { resolveProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
 import { translate } from "@/i18n/runtime";
+import useSettingsStore from "@/store/settingsStore";
+import { useNotificationStore } from "@/store/notificationStore";
+import { getCached, setCached, fetchJsonCached } from "@/shared/utils/clientCache";
 
 // Validate combo name: only a-z, A-Z, 0-9, -, _
 const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
@@ -68,13 +72,25 @@ function getPolicyBadgeLabel(strategy = {}) {
 }
 
 export default function CombosPage() {
-  const [combos, setCombos] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const cachedCombos = getCached("/api/combos");
+  const cachedProviders = getCached("/api/providers");
+  const cachedSettings = useSettingsStore.getState().settings;
+  const notify = useNotificationStore();
+
+  const [combos, setCombos] = useState(() => (cachedCombos?.combos || []).filter((c) => !c.kind || c.kind === "llm"));
+  const [loading, setLoading] = useState(() => !cachedCombos);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingCombo, setEditingCombo] = useState(null);
-  const [activeProviders, setActiveProviders] = useState([]);
-  const [comboStrategies, setComboStrategies] = useState({});
-  const [capacityAdapter, setCapacityAdapter] = useState(EMPTY_CAPACITY_ADAPTER);
+  const [activeProviders, setActiveProviders] = useState(() => (cachedProviders?.connections || []).filter((c) => c.isActive !== false));
+  const [comboStrategies, setComboStrategies] = useState(() => cachedSettings?.comboStrategies || {});
+  const [capacityAdapter, setCapacityAdapter] = useState(() => {
+    const rawAdapter = cachedSettings?.capacityAdapter || {};
+    const normalized = {};
+    for (const cap of CAPACITY_ADAPTER_CAPS) {
+      normalized[cap.key] = normalizeCapEntry(rawAdapter[cap.key]);
+    }
+    return normalized;
+  });
   const { getCaps } = useModelCaps();
   const [confirmState, setConfirmState] = useState(null);
   const [presetLoading, setPresetLoading] = useState(null); // "cursor" | "claude" | null
@@ -83,18 +99,49 @@ export default function CombosPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const { copied, copy } = useCopyToClipboard();
 
-  useEffect(() => {
-    fetchData();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const fetchData = useCallback(async () => {
+    try {
+      const [combosData, providersData, settingsData] = await Promise.all([
+        fetchJsonCached("/api/combos", { force: true }).catch(() => null),
+        fetchJsonCached("/api/providers", { force: true }).catch(() => null),
+        useSettingsStore.getState().fetchSettings({ force: true }).catch(() => null),
+      ]);
 
-  // Drop stale selection when the combo list changes (delete / refresh).
-  useEffect(() => {
-    const alive = new Set(combos.map((c) => c.id));
-    setSelectedIds((prev) => prev.filter((id) => alive.has(id)));
-  }, [combos]);
+      // Only LLM combos here - webSearch/webFetch combos belong to media-providers/web
+      if (combosData) setCombos((combosData.combos || []).filter((c) => !c.kind || c.kind === "llm"));
+      if (providersData) {
+        setActiveProviders((providersData.connections || []).filter((c) => c.isActive !== false));
+      }
+      if (settingsData) {
+        setComboStrategies(settingsData.comboStrategies || {});
+        const rawAdapter = settingsData.capacityAdapter || {};
+        const normalized = {};
+        for (const cap of CAPACITY_ADAPTER_CAPS) {
+          normalized[cap.key] = normalizeCapEntry(rawAdapter[cap.key]);
+        }
+        setCapacityAdapter(normalized);
+      }
+    } catch (error) {
+      console.log("Error fetching data:", error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const selectedCombos = combos.filter((c) => selectedIds.includes(c.id));
-  const someSelected = selectedIds.length > 0;
+  useEffect(() => {
+    void (async () => {
+      await fetchData();
+    })();
+  }, [fetchData]);
+
+  const aliveComboIds = useMemo(() => new Set(combos.map((c) => c.id)), [combos]);
+  const validSelectedIds = useMemo(
+    () => selectedIds.filter((id) => aliveComboIds.has(id)),
+    [selectedIds, aliveComboIds]
+  );
+
+  const selectedCombos = combos.filter((c) => validSelectedIds.includes(c.id));
+  const someSelected = validSelectedIds.length > 0;
 
   // Case-insensitive search over the combo name and its model ids, so both
   // "deepseek" and "deepseek-v4.1-flash" find the right rows.
@@ -108,7 +155,7 @@ export default function CombosPage() {
 
   // Select-all follows the search: with a query active it must only reach the
   // rows on screen, otherwise the bulk Delete would take out hidden combos.
-  const allSelected = filteredCombos.length > 0 && filteredCombos.every((c) => selectedIds.includes(c.id));
+  const allSelected = filteredCombos.length > 0 && filteredCombos.every((c) => validSelectedIds.includes(c.id));
 
   const toggleSelect = (id) => {
     setSelectedIds((prev) => (
@@ -182,46 +229,18 @@ export default function CombosPage() {
     }
   };
 
-  const fetchData = async () => {
-    try {
-      const [combosRes, providersRes, settingsRes] = await Promise.all([
-        fetch("/api/combos"),
-        fetch("/api/providers"),
-        fetch("/api/settings"),
-      ]);
-      const combosData = await combosRes.json();
-      const providersData = await providersRes.json();
-      const settingsData = settingsRes.ok ? await settingsRes.json() : {};
-
-      // Only LLM combos here - webSearch/webFetch combos belong to media-providers/web
-      if (combosRes.ok) setCombos((combosData.combos || []).filter(c => !c.kind || c.kind === "llm"));
-      if (providersRes.ok) {
-        setActiveProviders((providersData.connections || []).filter((c) => c.isActive !== false));
-      }
-      setComboStrategies(settingsData.comboStrategies || {});
-      const rawAdapter = settingsData.capacityAdapter || {};
-      const normalized = {};
-      for (const cap of CAPACITY_ADAPTER_CAPS) {
-        normalized[cap.key] = normalizeCapEntry(rawAdapter[cap.key]);
-      }
-      setCapacityAdapter(normalized);
-    } catch (error) {
-      console.log("Error fetching data:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleSetCapacityAdapter = async (next) => {
+    const prevAdapter = capacityAdapter;
     setCapacityAdapter(next);
+    const prevStore = useSettingsStore.getState().setLocalSettings({ capacityAdapter: next });
     try {
-      await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ capacityAdapter: next }),
-      });
+      const updated = await useSettingsStore.getState().patchSettings({ capacityAdapter: next });
+      if (!updated) throw new Error("Failed to update capacity adapter");
     } catch (error) {
       console.log("Error updating capacity adapter:", error);
+      setCapacityAdapter(prevAdapter);
+      if (prevStore) useSettingsStore.getState().setLocalSettings(prevStore);
+      notify.error("Failed to update capacity adapter");
     }
   };
 
@@ -233,7 +252,17 @@ export default function CombosPage() {
         body: JSON.stringify(data),
       });
       if (res.ok) {
-        await fetchData();
+        const body = await res.json().catch(() => null);
+        const created = body?.combo || body;
+        if (created && created.id && (!created.kind || created.kind === "llm")) {
+          setCombos((prev) => {
+            const next = [...prev, created];
+            setCached("/api/combos", (prevCache) => ({ ...(prevCache || {}), combos: [...(prevCache?.combos || prev), created] }));
+            return next;
+          });
+        } else {
+          fetchData();
+        }
         setShowCreateModal(false);
       } else {
         const err = await res.json();
@@ -245,6 +274,15 @@ export default function CombosPage() {
   };
 
   const handleUpdate = async (id, data) => {
+    const prevCombos = combos;
+    const optimisticNext = prevCombos.map((c) => (c.id === id ? { ...c, ...data } : c));
+    setCombos(optimisticNext);
+    setCached("/api/combos", (prevCache) => ({
+      ...(prevCache || {}),
+      combos: (prevCache?.combos || prevCombos).map((c) => (c.id === id ? { ...c, ...data } : c)),
+    }));
+    setEditingCombo(null);
+
     try {
       const res = await fetch(`/api/combos/${id}`, {
         method: "PUT",
@@ -252,14 +290,24 @@ export default function CombosPage() {
         body: JSON.stringify(data),
       });
       if (res.ok) {
-        await fetchData();
-        setEditingCombo(null);
+        const body = await res.json().catch(() => null);
+        const updatedCombo = body?.combo || body;
+        if (updatedCombo?.id) {
+          setCombos((prev) => prev.map((c) => (c.id === id ? updatedCombo : c)));
+          setCached("/api/combos", (prevCache) => ({
+            ...(prevCache || {}),
+            combos: (prevCache?.combos || optimisticNext).map((c) => (c.id === id ? updatedCombo : c)),
+          }));
+        }
       } else {
-        const err = await res.json();
-        alert(err.error || translate("Failed to update combo"));
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || translate("Failed to update combo"));
       }
     } catch (error) {
       console.log("Error updating combo:", error);
+      setCombos(prevCombos);
+      setCached("/api/combos", (prevCache) => ({ ...(prevCache || {}), combos: prevCombos }));
+      notify.error(error?.message || translate("Failed to update combo"));
     }
   };
 
@@ -270,12 +318,17 @@ export default function CombosPage() {
   };
 
   const persistComboStrategies = async (updated) => {
-    await fetch("/api/settings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ comboStrategies: updated }),
-    });
+    const prevStrategies = comboStrategies;
     setComboStrategies(updated);
+    const prevStore = useSettingsStore.getState().setLocalSettings({ comboStrategies: updated });
+    try {
+      const saved = await useSettingsStore.getState().patchSettings({ comboStrategies: updated });
+      if (!saved) throw new Error("Failed to update combo strategy");
+    } catch (error) {
+      setComboStrategies(prevStrategies);
+      if (prevStore) useSettingsStore.getState().setLocalSettings(prevStore);
+      throw error;
+    }
   };
 
   const handleDelete = async (id) => {
@@ -284,20 +337,32 @@ export default function CombosPage() {
       title: "Delete Combo",
       message: combo ? `${translate("Delete combo")} "${combo.name}"?` : translate("Delete this combo?"),
       onConfirm: async () => {
-        setConfirmState((prev) => prev ? { ...prev, loading: true } : null);
+        setConfirmState(null);
+        const prevCombos = combos;
+        const prevSelected = selectedIds;
+        const nextCombos = prevCombos.filter((c) => c.id !== id);
+        setCombos(nextCombos);
+        setSelectedIds((prev) => prev.filter((x) => x !== id));
+        setCached("/api/combos", (prevCache) => ({
+          ...(prevCache || {}),
+          combos: (prevCache?.combos || prevCombos).filter((c) => c.id !== id),
+        }));
+
         try {
-          const res = await fetch(`/api/combos/${id}`, { method: "DELETE" });
-          if (res.ok) {
-            if (combo?.name) {
-              await persistComboStrategies(pruneStrategiesForNames([combo.name]));
-            }
-            setCombos((prev) => prev.filter((c) => c.id !== id));
-            setSelectedIds((prev) => prev.filter((x) => x !== id));
+          const ops = [fetch(`/api/combos/${id}`, { method: "DELETE" })];
+          if (combo?.name) {
+            ops.push(persistComboStrategies(pruneStrategiesForNames([combo.name])));
           }
-          setConfirmState(null);
+          const [deleteRes] = await Promise.all(ops);
+          if (!deleteRes.ok) {
+            throw new Error("Failed to delete combo");
+          }
         } catch (error) {
           console.log("Error deleting combo:", error);
-          setConfirmState((prev) => prev ? { ...prev, loading: false } : null);
+          setCombos(prevCombos);
+          setSelectedIds(prevSelected);
+          setCached("/api/combos", (prevCache) => ({ ...(prevCache || {}), combos: prevCombos }));
+          notify.error(translate("Failed to delete combo"));
         }
       }
     });
@@ -312,26 +377,40 @@ export default function CombosPage() {
       confirmText: "Delete",
       variant: "danger",
       onConfirm: async () => {
-        setConfirmState((prev) => prev ? { ...prev, loading: true } : null);
-        setBulkBusy(true);
+        const prevCombos = combos;
+        const ids = selectedCombos.map((c) => c.id);
+        const names = selectedCombos.map((c) => c.name);
+        setConfirmState(null);
+        setCombos(prevCombos.filter((c) => !ids.includes(c.id)));
+        setCached("/api/combos", (prevCache) => ({
+          ...(prevCache || {}),
+          combos: (prevCache?.combos || prevCombos).filter((c) => !ids.includes(c.id)),
+        }));
+        clearSelection();
+
         try {
-          const ids = selectedCombos.map((c) => c.id);
-          const names = selectedCombos.map((c) => c.name);
-          const results = await Promise.all(
-            ids.map((id) => fetch(`/api/combos/${id}`, { method: "DELETE" }))
-          );
-          const failed = results.filter((r) => !r.ok).length;
-          await persistComboStrategies(pruneStrategiesForNames(names));
-          setCombos((prev) => prev.filter((c) => !ids.includes(c.id)));
-          clearSelection();
-          setConfirmState(null);
-          if (failed > 0) alert(`${translate("Deleted with")} ${failed} ${translate(failed === 1 ? "failure" : "failures")}.`);
+          const [results] = await Promise.all([
+            Promise.allSettled(ids.map((id) => fetch(`/api/combos/${id}`, { method: "DELETE" }))),
+            persistComboStrategies(pruneStrategiesForNames(names)).catch(() => {}),
+          ]);
+          const failedIds = new Set();
+          results.forEach((r, idx) => {
+            if (r.status !== "fulfilled" || !r.value?.ok) failedIds.add(ids[idx]);
+          });
+          if (failedIds.size > 0) {
+            const restored = prevCombos.filter((c) => failedIds.has(c.id));
+            setCombos((prev) => [...prev, ...restored]);
+            setCached("/api/combos", (prevCache) => ({
+              ...(prevCache || {}),
+              combos: [...(prevCache?.combos || []), ...restored],
+            }));
+            notify.error(`${translate("Deleted with")} ${failedIds.size} ${translate(failedIds.size === 1 ? "failure" : "failures")}.`);
+          }
         } catch (error) {
           console.log("Error bulk deleting combos:", error);
-          alert(translate("Failed to delete selected combos"));
-          setConfirmState((prev) => prev ? { ...prev, loading: false } : null);
-        } finally {
-          setBulkBusy(false);
+          setCombos(prevCombos);
+          setCached("/api/combos", (prevCache) => ({ ...(prevCache || {}), combos: prevCombos }));
+          notify.error(translate("Failed to delete selected combos"));
         }
       },
     });
@@ -353,12 +432,12 @@ export default function CombosPage() {
       await persistComboStrategies(updated);
     } catch (error) {
       console.log("Error updating combo strategy:", error);
+      notify.error("Failed to update combo strategy");
     }
   };
 
   const handleBulkSetStrategy = async (strategy) => {
     if (selectedCombos.length === 0 || !strategy) return;
-    setBulkBusy(true);
     try {
       const updated = { ...comboStrategies };
       for (const combo of selectedCombos) {
@@ -374,9 +453,7 @@ export default function CombosPage() {
       await persistComboStrategies(updated);
     } catch (error) {
       console.log("Error bulk updating combo strategy:", error);
-      alert(translate("Failed to update strategy for selected combos"));
-    } finally {
-      setBulkBusy(false);
+      notify.error(translate("Failed to update strategy for selected combos"));
     }
   };
 
@@ -500,7 +577,7 @@ export default function CombosPage() {
               />
               <span>
                 {someSelected ? (
-                  <>{selectedIds.length} {translate("selected")}</>
+                  <>{validSelectedIds.length} {translate("selected")}</>
                 ) : (
                   <>{translate("Select all")} ({filteredCombos.length})</>
                 )}
@@ -537,7 +614,7 @@ export default function CombosPage() {
                     onClick={handleBulkDelete}
                     className="whitespace-nowrap"
                   >
-                    {translate("Delete")} ({selectedIds.length})
+                    {translate("Delete")} ({validSelectedIds.length})
                   </Button>
                   <Button
                     size="sm"
@@ -581,7 +658,7 @@ export default function CombosPage() {
                   onDelete={() => handleDelete(combo.id)}
                   strategy={comboStrategies[combo.name] || {}}
                   onSetStrategy={(patch) => handleSetComboStrategy(combo.name, patch)}
-                  selected={selectedIds.includes(combo.id)}
+                  selected={validSelectedIds.includes(combo.id)}
                   onToggleSelect={() => toggleSelect(combo.id)}
                 />
               ));
@@ -1216,19 +1293,20 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
     }
   };
 
-  const fetchModalData = async () => {
-    try {
-      const aliasesRes = await fetch("/api/models/alias");
-      if (!aliasesRes.ok) return;
-      const aliasesData = await aliasesRes.json();
-      setModelAliases(aliasesData.aliases || {});
-    } catch (error) {
-      console.error("Error fetching modal data:", error);
-    }
-  };
-
   useEffect(() => {
-    if (isOpen) fetchModalData();
+    if (!isOpen) return;
+    let active = true;
+    fetch("/api/models/alias")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((aliasesData) => {
+        if (active && aliasesData) {
+          setModelAliases(aliasesData.aliases || {});
+        }
+      })
+      .catch((error) => {
+        console.error("Error fetching modal data:", error);
+      });
+    return () => { active = false; };
   }, [isOpen]);
 
   const validateName = (value) => {

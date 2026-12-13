@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { Card, Button, Toggle, Input } from "@/shared/components";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
@@ -9,18 +9,26 @@ import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
 import { getPreferredLocale } from "@/i18n/preference";
 import { LOCALE_FLAGS } from "@/shared/constants/locales";
+import useSettingsStore from "@/store/settingsStore";
+import { useNotificationStore } from "@/store/notificationStore";
+
+const emptySubscribe = () => () => {};
+const getClientLocaleSnapshot = () =>
+  typeof window !== "undefined" ? getPreferredLocale() : "en";
+const getIsRemoteHostSnapshot = () =>
+  typeof window !== "undefined" && !["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
 
 export default function ProfilePage() {
+  const cachedSettings = useSettingsStore.getState().settings;
+  const notify = useNotificationStore();
   const { theme, setTheme, isDark } = useTheme();
-  const [locale, setLocale] = useState("en");
-  useEffect(() => {
-    setLocale(getPreferredLocale());
-  }, []);
+  const locale = useSyncExternalStore(emptySubscribe, getClientLocaleSnapshot, () => "en");
+  const isRemoteHost = useSyncExternalStore(emptySubscribe, getIsRemoteHostSnapshot, () => false);
   const [langOpen, setLangOpen] = useState(false);
   const [shutdownOpen, setShutdownOpen] = useState(false);
   const [isShuttingDown, setIsShuttingDown] = useState(false);
-  const [settings, setSettings] = useState({ fallbackStrategy: "fill-first" });
-  const [loading, setLoading] = useState(true);
+  const [settings, setSettings] = useState(() => cachedSettings || { fallbackStrategy: "fill-first" });
+  const [loading, setLoading] = useState(() => !cachedSettings);
   const [passwords, setPasswords] = useState({ current: "", new: "", confirm: "" });
   const [passStatus, setPassStatus] = useState({ type: "", message: "" });
   const [passLoading, setPassLoading] = useState(false);
@@ -75,16 +83,11 @@ export default function ProfilePage() {
   const [proxyLoading, setProxyLoading] = useState(false);
   const [proxyTestLoading, setProxyTestLoading] = useState(false);
 
-  const [isRemoteHost, setIsRemoteHost] = useState(false);
   useEffect(() => {
-    if (typeof window !== "undefined")
-      setIsRemoteHost(!["localhost", "127.0.0.1", "::1"].includes(window.location.hostname));
-  }, []);
-
-  useEffect(() => {
-    fetch("/api/settings")
-      .then((res) => res.json())
+    let active = true;
+    useSettingsStore.getState().fetchSettings({ force: true })
       .then((data) => {
+        if (!active || !data) return;
         setSettings(data);
         setOidcForm({
           authMode: data?.authMode || "password",
@@ -120,8 +123,9 @@ export default function ProfilePage() {
       })
       .catch((err) => {
         console.error("Failed to fetch settings:", err);
-        setLoading(false);
+        if (active) setLoading(false);
       });
+    return () => { active = false; };
   }, []);
 
   const updateOutboundProxy = async (e) => {
@@ -256,86 +260,41 @@ export default function ProfilePage() {
     }
   };
 
-  const updateFallbackStrategy = async (strategy) => {
+  const patchSettingOptimistic = async (patch, errorLabel) => {
+    const prevSettings = settings;
+    const prevStore = useSettingsStore.getState().setLocalSettings(patch);
+    setSettings((prev) => ({ ...prev, ...patch }));
     try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fallbackStrategy: strategy }),
-      });
-      if (res.ok) {
-        setSettings(prev => ({ ...prev, fallbackStrategy: strategy }));
-      }
+      const updated = await useSettingsStore.getState().patchSettings(patch);
+      if (!updated) throw new Error(errorLabel);
     } catch (err) {
-      console.error("Failed to update settings:", err);
+      console.error(errorLabel, err);
+      setSettings(prevSettings);
+      if (prevStore) useSettingsStore.getState().setLocalSettings(prevStore);
+      notify.error(errorLabel);
     }
   };
 
-  const updateComboStrategy = async (strategy) => {
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ comboStrategy: strategy }),
-      });
-      if (res.ok) {
-        setSettings(prev => ({ ...prev, comboStrategy: strategy }));
-      }
-    } catch (err) {
-      console.error("Failed to update combo strategy:", err);
-    }
-  };
+  const updateFallbackStrategy = (strategy) =>
+    patchSettingOptimistic({ fallbackStrategy: strategy }, "Failed to update fallback strategy");
 
-  const updateStickyLimit = async (limit) => {
+  const updateComboStrategy = (strategy) =>
+    patchSettingOptimistic({ comboStrategy: strategy }, "Failed to update combo strategy");
+
+  const updateStickyLimit = (limit) => {
     const numLimit = parseInt(limit);
     if (isNaN(numLimit) || numLimit < 1) return;
-
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stickyRoundRobinLimit: numLimit }),
-      });
-      if (res.ok) {
-        setSettings(prev => ({ ...prev, stickyRoundRobinLimit: numLimit }));
-      }
-    } catch (err) {
-      console.error("Failed to update sticky limit:", err);
-    }
+    return patchSettingOptimistic({ stickyRoundRobinLimit: numLimit }, "Failed to update sticky limit");
   };
 
-  const updateComboStickyLimit = async (limit) => {
+  const updateComboStickyLimit = (limit) => {
     const numLimit = parseInt(limit);
     if (isNaN(numLimit) || numLimit < 1) return;
-
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ comboStickyRoundRobinLimit: numLimit }),
-      });
-      if (res.ok) {
-        setSettings(prev => ({ ...prev, comboStickyRoundRobinLimit: numLimit }));
-      }
-    } catch (err) {
-      console.error("Failed to update combo sticky limit:", err);
-    }
+    return patchSettingOptimistic({ comboStickyRoundRobinLimit: numLimit }, "Failed to update combo sticky limit");
   };
 
-  const updateRequireLogin = async (requireLogin) => {
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requireLogin }),
-      });
-      if (res.ok) {
-        setSettings(prev => ({ ...prev, requireLogin }));
-      }
-    } catch (err) {
-      console.error("Failed to update require login:", err);
-    }
-  };
+  const updateRequireLogin = (requireLogin) =>
+    patchSettingOptimistic({ requireLogin }, "Failed to update require login");
 
   const updateOidcForm = (field, value) => {
     setOidcForm((prev) => ({ ...prev, [field]: value }));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { memo, useState, useEffect, useCallback, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { useNotificationStore } from "@/store/notificationStore";
 import Sidebar from "../Sidebar";
@@ -31,11 +31,63 @@ function getToastStyle(type) {
   };
 }
 
+const ToastRegion = memo(function ToastRegion() {
+  const notifications = useNotificationStore((state) => state.notifications);
+  const removeNotification = useNotificationStore((state) => state.removeNotification);
+
+  if (notifications.length === 0) return null;
+
+  return (
+    <div className="lg-toast-region fixed z-[80] flex w-[min(92vw,380px)] flex-col gap-2">
+      {notifications.map((n) => {
+        const style = getToastStyle(n.type);
+        return (
+          <div
+            key={n.id}
+            className={`lg-toast lg-materialize rounded-[18px] border px-3.5 py-2.5 ${style.wrapper}`}
+          >
+            <div className="flex items-start gap-2">
+              <span className="material-symbols-outlined text-[18px] leading-5">{style.icon}</span>
+              <div className="min-w-0 flex-1">
+                {n.title ? <p className="text-xs font-semibold mb-0.5">{n.title}</p> : null}
+                <p className="text-xs whitespace-pre-wrap break-words">{n.message}</p>
+              </div>
+              {n.dismissible ? (
+                <button
+                  type="button"
+                  onClick={() => removeNotification(n.id)}
+                  className="text-current/70 hover:text-current"
+                  aria-label="Dismiss notification"
+                >
+                  <span className="material-symbols-outlined text-[16px]">close</span>
+                </button>
+              ) : null}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
 export default function DashboardLayout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const pathname = usePathname();
-  const notifications = useNotificationStore((state) => state.notifications);
-  const removeNotification = useNotificationStore((state) => state.removeNotification);
+  const shellRef = useRef(null);
+  const scrollRegionRef = useRef(null);
+  const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
+  const handleOpenSidebar = useCallback(() => setSidebarOpen(true), []);
+
+  useEffect(() => {
+    if (scrollRegionRef.current) scrollRegionRef.current.scrollTop = 0;
+    if (shellRef.current) {
+      shellRef.current.scrollTop = 0;
+      shellRef.current.scrollLeft = 0;
+    }
+    if (typeof window !== "undefined") {
+      window.scrollTo(0, 0);
+    }
+  }, [pathname]);
 
   // Preload heavy usage charts in background when browser is idle
   useEffect(() => {
@@ -69,68 +121,36 @@ export default function DashboardLayout({ children }) {
   }, [sidebarOpen]);
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-bg lg-stage lg-app-shell">
+    <div ref={shellRef} className="flex h-dvh w-full overflow-clip bg-bg lg-stage lg-app-shell lg-dashboard-shell">
       <div className="lg-ambient" aria-hidden="true">
         <span className="lg-blob lg-blob-1" />
         <span className="lg-blob lg-blob-2" />
         <span className="lg-blob lg-blob-3" />
       </div>
-      <div className="lg-toast-region fixed z-[80] flex w-[min(92vw,380px)] flex-col gap-2">
-        {notifications.map((n) => {
-          const style = getToastStyle(n.type);
-          return (
-            <div
-              key={n.id}
-              className={`lg-toast lg-materialize rounded-[18px] border px-3.5 py-2.5 ${style.wrapper}`}
-            >
-              <div className="flex items-start gap-2">
-                <span className="material-symbols-outlined text-[18px] leading-5">{style.icon}</span>
-                <div className="min-w-0 flex-1">
-                  {n.title ? <p className="text-xs font-semibold mb-0.5">{n.title}</p> : null}
-                  <p className="text-xs whitespace-pre-wrap break-words">{n.message}</p>
-                </div>
-                {n.dismissible ? (
-                  <button
-                    type="button"
-                    onClick={() => removeNotification(n.id)}
-                    className="text-current/70 hover:text-current"
-                    aria-label="Dismiss notification"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">close</span>
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      {/* Mobile sidebar overlay */}
+      <ToastRegion />
+      {/* Mobile sidebar overlay + drawer (mounted only when open to avoid duplicate desktop/mobile Sidebar work) */}
       {sidebarOpen && (
-        <div
-          aria-hidden="true"
-          className="fixed inset-0 z-40 lg-scrim lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
+        <>
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 z-40 lg-scrim lg:hidden fade-in"
+            onClick={handleCloseSidebar}
+          />
+          <div className="lg-mobile-sidebar fixed inset-y-0 left-0 z-50 p-3 lg:hidden lg-materialize">
+            <Sidebar onClose={handleCloseSidebar} />
+          </div>
+        </>
       )}
 
       {/* Sidebar - Desktop */}
-      <div className="hidden lg:flex p-3 pr-0">
+      <div className="hidden lg:flex h-full min-h-0 p-3 pr-0">
         <Sidebar />
       </div>
 
-      {/* Sidebar - Mobile */}
-      <div
-        className={`lg-mobile-sidebar fixed inset-y-0 left-0 z-50 p-3 transform lg:hidden transition-transform duration-500 [transition-timing-function:var(--lg-ease-spring)] ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-[110%]"
-        }`}
-      >
-        <Sidebar onClose={() => setSidebarOpen(false)} />
-      </div>
-
       {/* Main content */}
-      <main className="flex flex-col flex-1 h-full min-w-0 relative transition-colors duration-300 isolate p-3">
-        <Header onMenuClick={() => setSidebarOpen(true)} />
-        <div className={`lg-scroll-region flex-1 overflow-y-auto custom-scrollbar ${pathname === "/dashboard/basic-chat" ? "" : "px-2 pb-8 pt-4 lg:px-4 lg:pt-5"} ${pathname === "/dashboard/basic-chat" ? "flex flex-col overflow-hidden" : ""}`}>
+      <main className="flex flex-col flex-1 h-full min-h-0 min-w-0 overflow-clip relative isolate p-3">
+        <Header onMenuClick={handleOpenSidebar} />
+        <div ref={scrollRegionRef} className={`lg-scroll-region flex-1 overflow-y-auto custom-scrollbar ${pathname === "/dashboard/basic-chat" ? "" : "px-2 pb-8 pt-4 lg:px-4 lg:pt-5"} ${pathname === "/dashboard/basic-chat" ? "flex flex-col overflow-hidden" : ""}`}>
           <div className={`${pathname === "/dashboard/basic-chat" ? "flex-1 w-full h-full flex flex-col" : "max-w-7xl mx-auto"}`}>{children}</div>
         </div>
       </main>

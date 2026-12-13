@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
 import Drawer from "@/shared/components/Drawer";
@@ -8,6 +8,7 @@ import Pagination from "@/shared/components/Pagination";
 import { cn } from "@/shared/utils/cn";
 import { AI_PROVIDERS, getProviderByAlias } from "@/shared/constants/providers";
 import { getInputTokens, getOutputTokens, getCachedTokens, getCacheCreationTokens } from "./tokenDisplay";
+import { computeTokenSpeed, formatTokenSpeed } from "open-sse/utils/tokenSpeed.js";
 
 let providerNameCache = null;
 let providerNodesCache = null;
@@ -83,7 +84,7 @@ function CollapsibleSection({ title, children, defaultOpen = false, icon = null 
   );
 }
 
-export default function RequestDetailsTab() {
+export default function RequestDetailsTab({ resetToken = 0 } = {}) {
   const [details, setDetails] = useState([]);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -91,7 +92,7 @@ export default function RequestDetailsTab() {
     totalItems: 0,
     totalPages: 0
   });
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [selectedDetail, setSelectedDetail] = useState(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [providers, setProviders] = useState([]);
@@ -101,66 +102,113 @@ export default function RequestDetailsTab() {
     startDate: "",
     endDate: ""
   });
+  const lastResetTokenRef = useRef(resetToken);
 
-  const fetchProviders = useCallback(async () => {
-    try {
-      const res = await fetch("/api/usage/providers");
-      const data = await res.json();
-      setProviders(data.providers || []);
-
-      const cache = await fetchProviderNames();
-      setProviderNameCache(cache.providerNameCache);
-    } catch (error) {
-      console.error("Failed to fetch providers:", error);
-    }
+  const loadProviders = useCallback((isActive = () => true) => {
+    return fetch("/api/usage/providers")
+      .then((res) => res.json())
+      .then(async (data) => {
+        if (!isActive()) return;
+        setProviders(data.providers || []);
+        const cache = await fetchProviderNames();
+        if (isActive()) setProviderNameCache(cache.providerNameCache);
+      })
+      .catch((error) => {
+        console.error("Failed to fetch providers:", error);
+      });
   }, []);
 
-  const fetchDetails = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        pageSize: pagination.pageSize.toString()
+  const loadDetails = useCallback(({ page, pageSize, filters: activeFilters, isActive = () => true, clearSelection = false }) => {
+    const params = new URLSearchParams({
+      page: page.toString(),
+      pageSize: pageSize.toString()
+    });
+    if (activeFilters.provider) params.append("provider", activeFilters.provider);
+    if (activeFilters.startDate) params.append("startDate", activeFilters.startDate);
+    if (activeFilters.endDate) params.append("endDate", activeFilters.endDate);
+
+    return fetch(`/api/usage/request-details?${params}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!isActive()) return;
+        setDetails(data.details || []);
+        setPagination(prev => ({
+          ...prev,
+          ...data.pagination,
+          page
+        }));
+        if (clearSelection) {
+          setSelectedDetail(null);
+          setIsDrawerOpen(false);
+        }
+      })
+      .catch((error) => {
+        console.error("Failed to fetch request details:", error);
+      })
+      .finally(() => {
+        if (isActive()) setLoading(false);
       });
-      if (filters.provider) params.append("provider", filters.provider);
-      if (filters.startDate) params.append("startDate", filters.startDate);
-      if (filters.endDate) params.append("endDate", filters.endDate);
+  }, []);
 
-      const res = await fetch(`/api/usage/request-details?${params}`);
-      const data = await res.json();
+  useEffect(() => {
+    if (resetToken < 0) return;
+    let active = true;
+    loadProviders(() => active);
+    return () => { active = false; };
+  }, [loadProviders, resetToken]);
 
-      setDetails(data.details || []);
-      setPagination(prev => ({ ...prev, ...data.pagination }));
-    } catch (error) {
-      console.error("Failed to fetch request details:", error);
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    let active = true;
+    const resetChanged = lastResetTokenRef.current !== resetToken;
+    const effectivePage = resetChanged ? 1 : pagination.page;
+    if (resetChanged) {
+      lastResetTokenRef.current = resetToken;
     }
-  }, [pagination.page, pagination.pageSize, filters]);
-
-  useEffect(() => {
-    fetchProviders();
-  }, [fetchProviders]);
-
-  useEffect(() => {
-    fetchDetails();
-  }, [fetchDetails]);
+    loadDetails({
+      page: effectivePage,
+      pageSize: pagination.pageSize,
+      filters,
+      isActive: () => active,
+      clearSelection: resetChanged
+    });
+    return () => { active = false; };
+  }, [loadDetails, pagination.page, pagination.pageSize, filters, resetToken]);
 
   const handleViewDetail = (detail) => {
     setSelectedDetail(detail);
     setIsDrawerOpen(true);
   };
 
+  const handleRefresh = () => {
+    setLoading(true);
+    loadProviders();
+    loadDetails({
+      page: pagination.page,
+      pageSize: pagination.pageSize,
+      filters
+    });
+  };
+
   const handlePageChange = (newPage) => {
+    setLoading(true);
     setPagination(prev => ({ ...prev, page: newPage }));
   };
 
   const handlePageSizeChange = (newPageSize) => {
+    setLoading(true);
     setPagination(prev => ({ ...prev, pageSize: newPageSize, page: 1 }));
   };
 
+  const handleFilterChange = (field, value) => {
+    setLoading(true);
+    setFilters(prev => ({ ...prev, [field]: value }));
+    setPagination(prev => ({ ...prev, page: 1 }));
+  };
+
   const handleClearFilters = () => {
+    setLoading(true);
     setFilters({ provider: "", startDate: "", endDate: "" });
+    setPagination(prev => ({ ...prev, page: 1 }));
   };
 
   return (
@@ -172,7 +220,7 @@ export default function RequestDetailsTab() {
             <select
               id="provider-filter"
               value={filters.provider}
-              onChange={(e) => setFilters({ ...filters, provider: e.target.value })}
+              onChange={(e) => handleFilterChange("provider", e.target.value)}
               className={cn(
                 "h-9 px-3 rounded-full lg-inset",
                 "text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/30",
@@ -194,7 +242,7 @@ export default function RequestDetailsTab() {
               id="start-date-filter"
               type="datetime-local"
               value={filters.startDate}
-              onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
+              onChange={(e) => handleFilterChange("startDate", e.target.value)}
               className={cn(
                 "h-9 px-3 rounded-full lg-inset",
                 "w-full min-w-0 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/30"
@@ -208,7 +256,7 @@ export default function RequestDetailsTab() {
               id="end-date-filter"
               type="datetime-local"
               value={filters.endDate}
-              onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
+              onChange={(e) => handleFilterChange("endDate", e.target.value)}
               className={cn(
                 "h-9 px-3 rounded-full lg-inset",
                 "w-full min-w-0 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/30"
@@ -217,22 +265,33 @@ export default function RequestDetailsTab() {
           </div>
           
           <div className="flex min-w-0 flex-col gap-2 sm:col-span-2 lg:col-span-1">
-            <span className="hidden text-sm font-medium text-text-main opacity-0 lg:block" aria-hidden="true">Clear</span>
-            <Button 
-              variant="ghost" 
-              onClick={handleClearFilters}
-              disabled={!filters.provider && !filters.startDate && !filters.endDate}
-              className="w-full"
-            >
-              Clear Filters
-            </Button>
+            <span className="hidden text-sm font-medium text-text-main opacity-0 lg:block" aria-hidden="true">Actions</span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                icon="refresh"
+                onClick={handleRefresh}
+                disabled={loading}
+                className="flex-1"
+              >
+                Refresh
+              </Button>
+              <Button 
+                variant="ghost" 
+                onClick={handleClearFilters}
+                disabled={!filters.provider && !filters.startDate && !filters.endDate}
+                className="flex-1"
+              >
+                Clear Filters
+              </Button>
+            </div>
           </div>
         </div>
       </Card>
 
       <Card padding="none">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[880px]">
+          <table className="w-full min-w-[960px]">
             <thead>
               <tr className="border-b border-black/5 dark:border-white/5">
                 <th className="text-left p-4 text-sm font-semibold text-text-main">Timestamp</th>
@@ -243,13 +302,14 @@ export default function RequestDetailsTab() {
                 <th className="text-right p-4 text-sm font-semibold text-text-main">Cache Creation</th>
                 <th className="text-right p-4 text-sm font-semibold text-text-main">Output Tokens</th>
                 <th className="text-left p-4 text-sm font-semibold text-text-main">Latency</th>
+                <th className="text-right p-4 text-sm font-semibold text-text-main">Speed</th>
                 <th className="text-center p-4 text-sm font-semibold text-text-main">Action</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="9" className="p-8 text-center text-text-muted">
+                  <td colSpan="10" className="p-8 text-center text-text-muted">
                     <div className="flex items-center justify-center gap-2">
                       <span className="material-symbols-outlined animate-spin text-[20px]">progress_activity</span>
                       Loading...
@@ -258,12 +318,14 @@ export default function RequestDetailsTab() {
                 </tr>
               ) : details.length === 0 ? (
                 <tr>
-                  <td colSpan="9" className="p-8 text-center text-text-muted">
+                  <td colSpan="10" className="p-8 text-center text-text-muted">
                     No request details found
                   </td>
                 </tr>
               ) : (
-                details.map((detail, index) => (
+                details.map((detail, index) => {
+                  const speed = detail.speed ?? computeTokenSpeed(getOutputTokens(detail.tokens), detail.latency);
+                  return (
                   <tr
                     key={`${detail.id}-${index}`}
                     className="border-b border-black/5 dark:border-white/5 last:border-b-0 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
@@ -297,6 +359,9 @@ export default function RequestDetailsTab() {
                         <div>Total: <span className="font-mono">{detail.latency?.total || 0}ms</span></div>
                       </div>
                     </td>
+                    <td className="p-4 text-sm text-text-main text-right font-mono whitespace-nowrap">
+                      {formatTokenSpeed(speed) || "—"}
+                    </td>
                     <td className="p-4 text-center">
                       <Button
                         variant="outline"
@@ -307,7 +372,8 @@ export default function RequestDetailsTab() {
                       </Button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -364,6 +430,12 @@ export default function RequestDetailsTab() {
                 <span className="text-text-muted">Latency:</span>{" "}
                 <span className="text-text-main font-mono">
                   TTFT {selectedDetail.latency?.ttft || 0}ms / Total {selectedDetail.latency?.total || 0}ms
+                </span>
+              </div>
+              <div>
+                <span className="text-text-muted">Speed:</span>{" "}
+                <span className="text-text-main font-mono">
+                  {formatTokenSpeed(selectedDetail.speed ?? computeTokenSpeed(getOutputTokens(selectedDetail.tokens), selectedDetail.latency)) || "—"}
                 </span>
               </div>
               <div>

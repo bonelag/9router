@@ -1,13 +1,10 @@
 "use server";
 
 import { NextResponse } from "next/server";
-import { exec } from "child_process";
-import { promisify } from "util";
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
-
-const execAsync = promisify(exec);
 
 // OpenClaw 2026.5.x writes agents[].model as either a plain string
 // (legacy) or as an object `{ primary, fallbacks }`. Normalize to the
@@ -21,24 +18,14 @@ const resolveAgentModel = (m) => {
 const getOpenClawDir = () => path.join(os.homedir(), ".openclaw");
 const getOpenClawSettingsPath = () => path.join(getOpenClawDir(), "openclaw.json");
 
-// Check if openclaw CLI is installed (via which/where or config file exists)
+// Check if openclaw CLI is installed (via PATH lookup or config file exists)
 const checkOpenClawInstalled = async () => {
+  if (await findExecutableInPath("openclaw")) return true;
   try {
-    const isWindows = os.platform() === "win32";
-    const command = isWindows ? "where openclaw" : "which openclaw";
-    // On Windows, inject %APPDATA%\npm into PATH so npm global packages are found
-    const env = isWindows
-      ? { ...process.env, PATH: `${process.env.APPDATA}\\npm;${process.env.PATH}` }
-      : process.env;
-    await execAsync(command, { windowsHide: true, env });
+    await fs.access(getOpenClawSettingsPath());
     return true;
   } catch {
-    try {
-      await fs.access(getOpenClawSettingsPath());
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 };
 
@@ -136,6 +123,7 @@ const writeAgentModels = async (agentDir, model, baseUrl, apiKey) => {
 
 // POST - Update 9Router settings (merge with existing settings)
 export async function POST(request) {
+  invalidateCliStatusesCache();
   try {
     // agentModels: { [agentId]: modelId } for per-agent override
     const { baseUrl, apiKey, model, agentModels = {} } = await request.json();
@@ -236,6 +224,7 @@ export async function POST(request) {
 
 // DELETE - Remove 9Router settings only (keep other settings)
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     const settingsPath = getOpenClawSettingsPath();
 

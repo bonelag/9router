@@ -5,10 +5,7 @@ import { resolveCliApiKey } from "../resolveApiKey.js";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
-import { exec } from "child_process";
-import { promisify } from "util";
-
-const execAsync = promisify(exec);
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 
 const getCrushConfigPath = () => {
   const configDir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
@@ -18,18 +15,12 @@ const getCrushConfigPath = () => {
 const getCrushDir = () => path.dirname(getCrushConfigPath());
 
 const checkCrushInstalled = async () => {
-  const isWindows = os.platform() === "win32";
+  if (await findExecutableInPath("crush")) return true;
   try {
-    const command = isWindows ? "where crush" : "which crush";
-    await execAsync(command, { windowsHide: true });
+    await fs.access(getCrushConfigPath());
     return true;
   } catch {
-    try {
-      await fs.access(getCrushConfigPath());
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 };
 
@@ -77,6 +68,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  invalidateCliStatusesCache();
   let rawBody;
   try {
     rawBody = await request.json();
@@ -132,6 +124,7 @@ export async function POST(request) {
 }
 
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     const configPath = getCrushConfigPath();
     let existing = {};

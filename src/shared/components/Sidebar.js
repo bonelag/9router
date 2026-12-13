@@ -10,6 +10,7 @@ import { APP_CONFIG, UPDATER_CONFIG } from "@/shared/constants/config";
 import { MEDIA_PROVIDER_KINDS } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import useSettingsStore from "@/store/settingsStore";
+import { prefetchUrls } from "@/shared/utils/clientCache";
 import Button from "./Button";
 import { ConfirmModal } from "./Modal";
 
@@ -29,6 +30,24 @@ const navItems = [
   // { href: "/dashboard/pxpipe", label: "PXPIPE", icon: "image" },
   { href: "/dashboard/cli-tools", label: "CLI Tools", icon: "terminal" },
 ];
+
+const ROUTE_PREFETCH_URLS = {
+  "/dashboard/endpoint": ["/api/keys", "/api/tunnel/status"],
+  "/dashboard/providers": ["/api/providers", "/api/provider-nodes"],
+  "/dashboard/combos": ["/api/combos", "/api/providers"],
+  "/dashboard/usage": ["/api/providers", "/api/provider-nodes", "/api/usage/stats?period=today"],
+  "/dashboard/cli-tools": ["/api/cli-tools/all-statuses"],
+  "/dashboard/proxy-pools": ["/api/proxy-pools?includeUsage=true"],
+};
+
+function prefetchRouteData(href) {
+  if (href === "/dashboard/profile" || href === "/dashboard/token-saver") {
+    useSettingsStore.getState().fetchSettings().catch(() => {});
+    return;
+  }
+  const urls = ROUTE_PREFETCH_URLS[href];
+  if (urls) prefetchUrls(urls);
+}
 
 const debugItems = [
   { href: "/dashboard/console-log", label: "Console Log", icon: "terminal" },
@@ -111,7 +130,7 @@ export default function Sidebar({ onClose }) {
 
   return (
     <>
-      <aside aria-label="Sidebar" className="flex w-72 flex-col lg-glass-strong lg-pane rounded-[28px] overflow-hidden transition-colors duration-300 h-full">
+      <aside aria-label="Sidebar" className="flex w-72 flex-col lg-glass-strong lg-pane rounded-[28px] overflow-clip transition-colors duration-300 h-full">
         {/* Traffic lights */}
         <div className="flex items-center gap-2 px-5 pt-4 pb-1.5">
           <div className="w-3 h-3 rounded-full bg-[#FF5F56]" />
@@ -159,16 +178,17 @@ export default function Sidebar({ onClose }) {
         </div>
 
         {/* Navigation */}
-        <nav aria-label="Main navigation" className="flex-1 px-3 py-1 space-y-0.5 overflow-y-auto custom-scrollbar">
+        <nav aria-label="Main navigation" className="flex-1 min-h-0 px-3 py-1 space-y-0.5 overflow-y-auto custom-scrollbar">
           {navItems.map((item) => (
             <Link
               key={item.href}
               href={item.href}
-
               aria-current={isActive(item.href) ? "page" : undefined}
               onClick={onClose}
+              onMouseEnter={() => prefetchRouteData(item.href)}
+              onFocus={() => prefetchRouteData(item.href)}
               className={cn(
-                "lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-all group",
+                "lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-colors group",
                 isActive(item.href)
                   ? "lg-nav-active text-text-main"
                   : "text-text-muted hover:text-text-main"
@@ -250,11 +270,12 @@ export default function Sidebar({ onClose }) {
               <Link
                 key={item.href}
                 href={item.href}
-
                 aria-current={isActive(item.href) ? "page" : undefined}
                 onClick={onClose}
+                onMouseEnter={() => prefetchRouteData(item.href)}
+                onFocus={() => prefetchRouteData(item.href)}
                 className={cn(
-                  "lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-all group",
+                  "lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-colors group",
                   isActive(item.href)
                     ? "lg-nav-active text-text-main"
                     : "text-text-muted hover:text-text-main"
@@ -344,8 +365,10 @@ export default function Sidebar({ onClose }) {
               href="/dashboard/profile"
               aria-current={isActive("/dashboard/profile") ? "page" : undefined}
               onClick={onClose}
+              onMouseEnter={() => prefetchRouteData("/dashboard/profile")}
+              onFocus={() => prefetchRouteData("/dashboard/profile")}
               className={cn(
-                "lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-all group",
+                "lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-colors group",
                 isActive("/dashboard/profile")
                   ? "lg-nav-active text-text-main"
                   : "text-text-muted hover:text-text-main"

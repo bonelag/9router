@@ -1,16 +1,13 @@
 "use server";
 
 import { NextResponse } from "next/server";
-import { exec } from "child_process";
-import { promisify } from "util";
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
 import { DEFAULT_PLUGINS } from "@/shared/constants/coworkPlugins";
 import { buildModelsList } from "@/app/api/v1/models/route.js";
 import { formatAnthropicModelList } from "@/app/api/v1/models/clientAdapters.js";
-
-const execAsync = promisify(exec);
 
 // Exa MCP def — reuse from coworkPlugins (DRY).
 const EXA_PLUGIN = DEFAULT_PLUGINS.find((p) => p.name === "exa");
@@ -55,23 +52,14 @@ const writeClaudeJsonMcp = async (mcpServers) => {
 };
 
 
-// Check if claude CLI is installed (via which/where or config file exists)
+// Check if claude CLI is installed (via PATH lookup or config file exists)
 const checkClaudeInstalled = async () => {
+  if (await findExecutableInPath("claude")) return true;
   try {
-    const isWindows = os.platform() === "win32";
-    const command = isWindows ? "where claude" : "which claude";
-    const env = isWindows
-      ? { ...process.env, PATH: `${process.env.APPDATA}\\npm;${process.env.PATH}` }
-      : process.env;
-    await execAsync(command, { windowsHide: true, env });
+    await fs.access(getClaudeSettingsPath());
     return true;
   } catch {
-    try {
-      await fs.access(getClaudeSettingsPath());
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 };
 
@@ -124,6 +112,7 @@ export async function GET() {
 
 // POST - Backup old fields and write new settings
 export async function POST(request) {
+  invalidateCliStatusesCache();
   try {
     const { env, exaMcpEnabled, autoCompactWindow, gatewayModelDiscovery } = await request.json();
     
@@ -266,6 +255,7 @@ const RESET_ENV_KEYS = [
 
 // DELETE - Reset settings (remove env fields)
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     const settingsPath = getClaudeSettingsPath();
 

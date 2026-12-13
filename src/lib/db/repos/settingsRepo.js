@@ -39,8 +39,8 @@ const DEFAULT_SETTINGS = {
   samlLoginLabel: "Sign in with SAML SSO",
   samlAttributeEmail: "email",
   samlAttributeName: "name",
-  enableObservability: false,
-  observabilityMaxRecords: 1000,
+  enableObservability: true,
+  observabilityMaxRecords: 100000,
   observabilityBatchSize: 20,
   observabilityFlushIntervalMs: 5000,
   observabilityMaxJsonSize: 5,
@@ -73,8 +73,24 @@ const DEFAULT_SETTINGS = {
   codexModelMapping: {},
 };
 
-async function readRaw() {
-  const db = await getAdapter();
+const SETTINGS_CACHE_KEY = "__nineRouterSettingsCache";
+const SETTINGS_CACHE_TTL_MS = 2000;
+
+function getCacheState() {
+  if (!globalThis[SETTINGS_CACHE_KEY]) {
+    globalThis[SETTINGS_CACHE_KEY] = { value: null, adapterRef: null, expiresAt: 0 };
+  }
+  return globalThis[SETTINGS_CACHE_KEY];
+}
+
+export function invalidateSettingsCache() {
+  const cache = getCacheState();
+  cache.value = null;
+  cache.adapterRef = null;
+  cache.expiresAt = 0;
+}
+
+async function readRaw(db) {
   const row = db.get(`SELECT data FROM settings WHERE id = 1`);
   return row ? parseJson(row.data, {}) : {};
 }
@@ -109,8 +125,18 @@ export function mergeWithDefaults(raw) {
 }
 
 export async function getSettings() {
-  const raw = await readRaw();
-  return mergeWithDefaults(raw);
+  const db = await getAdapter();
+  const cache = getCacheState();
+  const now = Date.now();
+  if (cache.value && cache.adapterRef === db && cache.expiresAt > now) {
+    return structuredClone(cache.value);
+  }
+  const raw = await readRaw(db);
+  const merged = mergeWithDefaults(raw);
+  cache.value = merged;
+  cache.adapterRef = db;
+  cache.expiresAt = now + SETTINGS_CACHE_TTL_MS;
+  return structuredClone(merged);
 }
 
 // Atomic read-merge-write inside transaction (prevents losing concurrent updates)
@@ -126,7 +152,16 @@ export async function updateSettings(updates) {
       [stringifyJson(next)],
     );
   });
-  return mergeWithDefaults(next);
+  const merged = mergeWithDefaults(next);
+  const cache = getCacheState();
+  cache.value = merged;
+  cache.adapterRef = db;
+  cache.expiresAt = Date.now() + SETTINGS_CACHE_TTL_MS;
+  try {
+    const { invalidateObservabilityConfigCache } = await import("./requestDetailsRepo.js");
+    invalidateObservabilityConfigCache();
+  } catch {}
+  return structuredClone(merged);
 }
 
 export async function isCloudEnabled() {

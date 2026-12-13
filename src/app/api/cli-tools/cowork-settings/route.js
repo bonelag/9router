@@ -8,6 +8,7 @@ import crypto from "crypto";
 import { DEFAULT_PLUGINS, LOCAL_STDIO_PLUGINS, buildManagedMcpServers } from "@/shared/constants/coworkPlugins";
 import { UPDATER_CONFIG } from "@/shared/constants/config";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
+import { invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 
 const APP_PORT = UPDATER_CONFIG.appPort;
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
@@ -309,6 +310,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  invalidateCliStatusesCache();
   try {
     const { baseUrl, apiKey, models, plugins, localPlugins, customPlugins } = await request.json();
 
@@ -369,6 +371,7 @@ export async function POST(request) {
 }
 
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     const meta = await readJson(await getMetaPath());
     if (!meta?.appliedId) {

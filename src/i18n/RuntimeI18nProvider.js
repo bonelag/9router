@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import { usePathname } from "next/navigation";
-import { initRuntimeI18n, onLocaleChange, reloadTranslations } from "./runtime";
+import { getCurrentLocale, initRuntimeI18n, onLocaleChange, translateNewContent } from "./runtime";
 import { getPreferredLocale } from "./preference";
 
 export function RuntimeI18nProvider({ children }) {
@@ -10,13 +10,16 @@ export function RuntimeI18nProvider({ children }) {
   // Re-render once translations land and whenever the locale changes, so
   // translate() calls inside components pick up the loaded dictionary.
   const [, rerender] = useReducer((n) => n + 1, 0);
+  const initializedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
+    const preferred = getPreferredLocale();
+    document.documentElement.lang = preferred;
     initRuntimeI18n().then(() => {
-      if (active) rerender();
+      initializedRef.current = true;
+      if (active && preferred !== "en") rerender();
     }).catch(() => {});
-    document.documentElement.lang = getPreferredLocale();
     const unsubscribe = onLocaleChange(() => {
       if (active) rerender();
     });
@@ -26,16 +29,14 @@ export function RuntimeI18nProvider({ children }) {
     };
   }, []);
 
-  // Re-process DOM when route changes
+  // Translate newly mounted route DOM without refetching JSON or forcing a root rerender
   useEffect(() => {
-    if (pathname) {
-      // Double RAF to ensure React has committed changes to DOM
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          reloadTranslations();
-        });
-      });
-    }
+    if (!pathname || !initializedRef.current) return;
+    if (getCurrentLocale() === "en") return;
+    const rafId = requestAnimationFrame(() => {
+      translateNewContent();
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [pathname]);
 
   return <>{children}</>;

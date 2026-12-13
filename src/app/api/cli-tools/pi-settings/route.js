@@ -5,11 +5,8 @@ import { resolveCliApiKey } from "../resolveApiKey.js";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
-import { exec } from "child_process";
-import { promisify } from "util";
 import { sanitizePiModelCaps } from "@/shared/utils/piModels";
-
-const execAsync = promisify(exec);
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 
 const getPiModelsJsonPath = () => {
   const agentPath = path.join(os.homedir(), ".pi", "agent", "models.json");
@@ -19,22 +16,16 @@ const getPiModelsJsonPath = () => {
 const getPiDir = () => path.dirname(getPiModelsJsonPath());
 
 const checkPiInstalled = async () => {
-  const isWindows = os.platform() === "win32";
+  if (await findExecutableInPath("pi")) return true;
   try {
-    const command = isWindows ? "where pi" : "which pi";
-    await execAsync(command, { windowsHide: true });
+    await fs.access(getPiModelsJsonPath());
     return true;
   } catch {
     try {
-      await fs.access(getPiModelsJsonPath());
+      await fs.access(path.join(os.homedir(), ".pi", "models.json"));
       return true;
     } catch {
-      try {
-        await fs.access(path.join(os.homedir(), ".pi", "models.json"));
-        return true;
-      } catch {
-        return false;
-      }
+      return false;
     }
   }
 };
@@ -101,6 +92,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  invalidateCliStatusesCache();
   let rawBody;
   try {
     rawBody = await request.json();
@@ -197,6 +189,7 @@ export async function POST(request) {
 }
 
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     const configPath = await resolveModelsJsonPath();
     let existing = {};

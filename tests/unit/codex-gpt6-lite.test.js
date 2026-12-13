@@ -59,6 +59,36 @@ describe("Codex GPT-6 Sol/Luna transport", () => {
     expect(getPricingForModel("codex", "gpt-6-luna")).toMatchObject({ input: 0.1, cached: 0.01, cache_creation: 0.125, output: 0.5 });
   });
 
+  it("lists gpt-6.3-astra and gpt-6.3-astra[1m] as Lite models and prices GPT-6.2 / 6.3", () => {
+    for (const model of ["gpt-6.3-astra", "gpt-6.3-astra[1m]"]) {
+      const entry = getModelsByProviderId("codex").find((item) => item.id === model);
+      expect(entry?.responsesLite).toBe(true);
+      expect(entry?.thinkingLevels).toEqual(["low", "medium", "high", "xhigh", "max"]);
+      expect(getThinkingLevels("codex", model)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    }
+    expect(getPricingForModel("codex", "gpt-6.3-astra")).toMatchObject({
+      input: 8,
+      cached: 0.4,
+      cache_creation: 10,
+      output: 40,
+      long_context: { threshold: 272000, input: 16, output: 60, cached: 0.8, reasoning: 60, cache_creation: 20 },
+    });
+    expect(getPricingForModel("codex", "gpt-6.2-astra")).toMatchObject({
+      input: 8,
+      cached: 0.4,
+      cache_creation: 10,
+      output: 40,
+      long_context: { threshold: 272000, input: 16, output: 60, cached: 0.8, reasoning: 60, cache_creation: 20 },
+    });
+    expect(getPricingForModel("codex", "gpt-6.2-sol")).toMatchObject({
+      input: 2,
+      cached: 0.1,
+      cache_creation: 2.5,
+      output: 10,
+      long_context: { threshold: 272000, input: 4, output: 15, cached: 0.2, reasoning: 15, cache_creation: 5 },
+    });
+  });
+
   it("keeps a native Responses Lite request intact", () => {
     const executor = new CodexExecutor();
     const input = [
@@ -224,8 +254,8 @@ describe("Codex GPT-6 Sol/Luna transport", () => {
     const body = JSON.parse(options.body);
     expect(url).toBe("https://chatgpt.com/backend-api/codex/responses");
     expect(options.headers["x-openai-internal-codex-responses-lite"]).toBe("true");
-    expect(options.headers.version).toBe("0.167.1");
-    expect(options.headers["User-Agent"]).toBe("codex_cli_rs/0.167.1");
+    expect(options.headers.version).toBe("0.177.1");
+    expect(options.headers["User-Agent"]).toBe("codex_cli_rs/0.177.1");
     expect(body.model).toBe("gpt-6-luna");
     expect(body.instructions).toBe("");
     expect(body.input[0].type).toBe("additional_tools");

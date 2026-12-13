@@ -1,14 +1,11 @@
 import { NextResponse } from "next/server";
-import { exec } from "child_process";
-import { promisify } from "util";
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
 import { parseTOML, stringifyTOML } from "confbox";
 
 export const dynamic = "force-dynamic";
-
-const execAsync = promisify(exec);
 
 const getCodexDir = () => path.join(os.homedir(), ".codex");
 const getCodexConfigPath = () => path.join(getCodexDir(), "config.toml");
@@ -41,23 +38,14 @@ const deleteNestedSection = (obj, dottedKey) => {
   delete cur[keys[keys.length - 1]];
 };
 
-// Check if codex CLI is installed (via which/where or config file exists)
+// Check if codex CLI is installed (via PATH lookup or config file exists)
 const checkCodexInstalled = async () => {
+  if (await findExecutableInPath("codex")) return true;
   try {
-    const isWindows = os.platform() === "win32";
-    const command = isWindows ? "where codex" : "which codex";
-    const env = isWindows
-      ? { ...process.env, PATH: `${process.env.APPDATA}\\npm;${process.env.PATH}` }
-      : process.env;
-    await execAsync(command, { windowsHide: true, env });
+    await fs.access(getCodexConfigPath());
     return true;
   } catch {
-    try {
-      await fs.access(getCodexConfigPath());
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 };
 
@@ -108,6 +96,7 @@ export async function GET() {
 
 // POST - Update 9Router settings (merge with existing config)
 export async function POST(request) {
+  invalidateCliStatusesCache();
   try {
     const { baseUrl, apiKey, model, subagentModel } = await request.json();
     
@@ -164,6 +153,7 @@ export async function POST(request) {
 
 // DELETE - Remove 9Router settings only (keep other settings)
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     const configPath = getCodexConfigPath();
 

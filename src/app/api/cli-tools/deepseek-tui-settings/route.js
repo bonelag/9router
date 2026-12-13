@@ -2,13 +2,10 @@
 
 import { NextResponse } from "next/server";
 import { resolveCliApiKey } from "../resolveApiKey.js";
-import { exec } from "child_process";
-import { promisify } from "util";
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
-
-const execAsync = promisify(exec);
 
 const PROVIDER_NAME = "9router";
 
@@ -69,18 +66,12 @@ const DEFAULT_CONFIG = `provider = "deepseek"
 `;
 
 const checkDeepSeekInstalled = async () => {
+    if (await findExecutableInPath("deepseek")) return true;
     try {
-        const isWindows = os.platform() === "win32";
-        const command = isWindows ? "where deepseek" : "which deepseek";
-        await execAsync(command, { windowsHide: true });
+        await fs.access(getDeepSeekConfigPath());
         return true;
     } catch {
-        try {
-            await fs.access(getDeepSeekConfigPath());
-            return true;
-        } catch {
-            return false;
-        }
+        return false;
     }
 };
 
@@ -124,6 +115,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
+    invalidateCliStatusesCache();
     try {
         const { baseUrl, apiKey, model } = await request.json();
         if (!baseUrl || !model) {
@@ -148,6 +140,7 @@ export async function POST(request) {
 }
 
 export async function DELETE() {
+    invalidateCliStatusesCache();
     try {
         const configPath = getDeepSeekConfigPath();
         try {

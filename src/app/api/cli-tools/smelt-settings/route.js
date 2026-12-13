@@ -5,27 +5,18 @@ import { resolveCliApiKey } from "../resolveApiKey.js";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
-import { exec } from "child_process";
-import { promisify } from "util";
-
-const execAsync = promisify(exec);
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 
 const getSmeltConfigPath = () => path.join(os.homedir(), ".smelt", "config.json");
 const getSmeltDir = () => path.dirname(getSmeltConfigPath());
 
 const checkSmeltInstalled = async () => {
-  const isWindows = os.platform() === "win32";
+  if (await findExecutableInPath("smelt")) return true;
   try {
-    const command = isWindows ? "where smelt" : "which smelt";
-    await execAsync(command, { windowsHide: true });
+    await fs.access(getSmeltConfigPath());
     return true;
   } catch {
-    try {
-      await fs.access(getSmeltConfigPath());
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 };
 
@@ -71,6 +62,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  invalidateCliStatusesCache();
   let rawBody;
   try {
     rawBody = await request.json();
@@ -115,6 +107,7 @@ export async function POST(request) {
 }
 
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     const configPath = getSmeltConfigPath();
     let existing = {};

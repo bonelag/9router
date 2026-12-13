@@ -442,9 +442,9 @@ button:disabled,
   from { transform: translateY(-10px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
-.slide-in-right { animation: slideInFromRight 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-.fade-in { animation: fadeIn 0.2s ease-out forwards; }
-.slide-in-top { animation: slideInFromTop 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.slide-in-right { animation: slideInFromRight 0.14s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.fade-in { animation: fadeIn 0.1s ease-out forwards; }
+.slide-in-top { animation: slideInFromTop 0.1s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 
 @keyframes pulseGlow {
   0%, 100% { opacity: 0.4; transform: scale(1); }
@@ -675,9 +675,9 @@ button:disabled,
   --lg-tint: rgba(255, 255, 255, 0.46);
   --lg-tint-strong: rgba(255, 255, 255, 0.62);
   --lg-tint-clear: rgba(255, 255, 255, 0.22);
-  --lg-blur: 22px;
-  --lg-blur-strong: 34px;
-  --lg-saturate: 170%;
+  --lg-blur: 12px;
+  --lg-blur-strong: 16px;
+  --lg-saturate: 135%;
   --lg-brightness: 1.05;
   --lg-border: rgba(15, 23, 42, 0.08);
   --lg-border-strong: rgba(15, 23, 42, 0.10);
@@ -712,9 +712,9 @@ button:disabled,
   --lg-tint: rgba(44, 44, 46, 0.55);
   --lg-tint-strong: rgba(32, 32, 34, 0.74);
   --lg-tint-clear: rgba(44, 44, 46, 0.30);
-  --lg-blur: 24px;
-  --lg-blur-strong: 36px;
-  --lg-saturate: 155%;
+  --lg-blur: 12px;
+  --lg-blur-strong: 16px;
+  --lg-saturate: 130%;
   --lg-brightness: 1.0;
   --lg-border: rgba(255, 255, 255, 0.085);
   --lg-border-strong: rgba(255, 255, 255, 0.115);
@@ -800,9 +800,9 @@ button:disabled,
 /* Interaction: a slight tonal change, never a lift or a bevel */
 .lg-interactive {
   transition:
-    box-shadow 0.25s ease,
-    background-color 0.2s ease,
-    border-color 0.2s ease;
+    box-shadow 0.12s ease,
+    background-color 0.1s ease,
+    border-color 0.1s ease;
 }
 .lg-interactive:hover {
   box-shadow: var(--lg-shadow-lift);
@@ -844,19 +844,17 @@ button:disabled,
   pointer-events: none;
 }
 .lg-stage::before {
-  inset: -10%;
+  inset: 0;
   background:
     radial-gradient(720px 560px at 18% 12%, rgba(255, 255, 255, 0.20), transparent 62%),
     radial-gradient(640px 480px at 84% 80%, rgba(255, 255, 255, 0.12), transparent 66%),
     radial-gradient(520px 400px at 52% 46%, rgba(255, 255, 255, 0.07), transparent 62%);
-  animation: lg-poster-light 20s ease-in-out infinite alternate;
 }
 :root:not(.dark) .lg-stage::before {
   background:
     radial-gradient(640px 480px at 84% 80%, rgba(125, 211, 252, 0.08), transparent 66%),
     radial-gradient(520px 400px at 52% 46%, rgba(255, 255, 255, 0.45), transparent 62%);
   opacity: 0.8;
-  mix-blend-mode: multiply;
 }
 .lg-stage::after {
   background: radial-gradient(140% 110% at 50% 50%, transparent 46%, rgba(0, 0, 0, 0.20) 100%);
@@ -864,81 +862,46 @@ button:disabled,
 :root:not(.dark) .lg-stage::after {
   background: radial-gradient(140% 110% at 50% 50%, transparent 50%, rgba(0, 0, 0, 0.08) 100%);
 }
-@keyframes lg-poster-light {
-  0%   { transform: translate3d(-1.5%, -1%, 0) scale(1.04); }
-  100% { transform: translate3d(2%, 1.5%, 0) scale(1.10); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .lg-stage::before { animation: none; }
-}
 .lg-ambient {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  overflow: clip;
   pointer-events: none;
   z-index: -1;
-}
-.lg-ambient::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.30;
-  mix-blend-mode: soft-light;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.35'/%3E%3C/svg%3E");
-  background-size: 160px 160px;
 }
 .lg-blob {
   position: absolute;
   border-radius: 9999px;
-  filter: blur(72px);
-  opacity: 0.65;
-  will-change: transform;
+  opacity: 0.72;
 }
 .lg-blob-1 {
-  width: 42rem; height: 42rem; top: -14rem; left: -10rem;
+  width: 48rem; height: 48rem; top: -18rem; left: -14rem;
   background: none;
-  animation: lg-drift-a 34s ease-in-out infinite alternate;
 }
 .lg-blob-2 {
-  width: 38rem; height: 38rem; top: -10rem; right: -12rem;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.45), transparent 65%);
-  animation: lg-drift-b 40s ease-in-out infinite alternate;
+  width: 44rem; height: 44rem; top: -14rem; right: -16rem;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.08) 42%, transparent 72%);
 }
 .lg-blob-3 {
-  width: 40rem; height: 40rem; top: 30%; left: 44%;
-  background: radial-gradient(circle, rgba(125, 211, 252, 0.16), transparent 65%);
-  animation: lg-drift-c 46s ease-in-out infinite alternate;
+  width: 46rem; height: 46rem; top: 26%; left: 40%;
+  background: radial-gradient(circle, rgba(125, 211, 252, 0.12) 0%, rgba(125, 211, 252, 0.04) 44%, transparent 72%);
 }
-.dark .lg-blob-1 { background: radial-gradient(circle, rgba(255, 170, 84, 0.15), transparent 65%); }
-.dark .lg-blob-2 { background: radial-gradient(circle, rgba(255, 255, 255, 0.05), transparent 65%); }
-.dark .lg-blob-3 { background: radial-gradient(circle, rgba(45, 212, 191, 0.14), transparent 65%); opacity: 0.45; }
-
-@keyframes lg-drift-a {
-  from { transform: translate3d(0, 0, 0) scale(1); }
-  to { transform: translate3d(6vw, 4vh, 0) scale(1.08); }
-}
-@keyframes lg-drift-b {
-  from { transform: translate3d(0, 0, 0) scale(1.04); }
-  to { transform: translate3d(-5vw, 6vh, 0) scale(0.96); }
-}
-@keyframes lg-drift-c {
-  from { transform: translate3d(0, 0, 0) scale(0.98); }
-  to { transform: translate3d(4vw, -5vh, 0) scale(1.06); }
-}
+.dark .lg-blob-1 { background: radial-gradient(circle, rgba(255, 170, 84, 0.11) 0%, rgba(255, 170, 84, 0.03) 44%, transparent 72%); }
+.dark .lg-blob-2 { background: radial-gradient(circle, rgba(255, 255, 255, 0.04) 0%, transparent 70%); }
+.dark .lg-blob-3 { background: radial-gradient(circle, rgba(45, 212, 191, 0.10) 0%, rgba(45, 212, 191, 0.03) 44%, transparent 72%); opacity: 0.55; }
 
 /* Materialize in / out */
 @keyframes lg-materialize {
-  from { opacity: 0; transform: scale(0.96); }
+  from { opacity: 0; transform: scale(0.985); }
   to { opacity: 1; transform: scale(1); }
 }
-.lg-materialize { animation: lg-materialize 0.32s var(--lg-ease-spring) both; }
+.lg-materialize { animation: lg-materialize 0.11s ease-out both; }
 
 /* Frosted page veil behind sheets and drawers */
 .lg-scrim {
   background: color-mix(in srgb, #000 34%, transparent);
-  -webkit-backdrop-filter: blur(6px) saturate(120%);
-  backdrop-filter: blur(6px) saturate(120%);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
 }
 
 /* Selection + focus ring tuned for glass */
@@ -1034,8 +997,8 @@ button:disabled,
 
 /* Floating toast: frosted but keeps its semantic tint */
 .lg-toast {
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(12px) saturate(135%);
   box-shadow: var(--lg-shadow);
 }
 
@@ -1049,9 +1012,9 @@ button:disabled,
 
 /* Mobile tuning: lighter blur keeps scrolling smooth */
 @media (max-width: 768px) {
-  .lg-blob { filter: blur(52px); opacity: 0.45; }
-  .lg-glass { -webkit-backdrop-filter: blur(16px) saturate(160%); backdrop-filter: blur(16px) saturate(160%); }
-  .lg-glass-strong:not(.lg-pane) { -webkit-backdrop-filter: blur(22px) saturate(160%); backdrop-filter: blur(22px) saturate(160%); }
+  .lg-blob { opacity: 0.45; }
+  .lg-glass { -webkit-backdrop-filter: blur(8px) saturate(125%); backdrop-filter: blur(8px) saturate(125%); }
+  .lg-glass-strong:not(.lg-pane) { -webkit-backdrop-filter: blur(12px) saturate(130%); backdrop-filter: blur(12px) saturate(130%); }
 }
 
 /* Unlayered material states (tailwind utilities can't override these) */
@@ -1264,6 +1227,13 @@ body {
   padding-right: env(safe-area-inset-right);
   padding-bottom: env(safe-area-inset-bottom);
   padding-left: env(safe-area-inset-left);
+}
+.lg-dashboard-shell {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow: clip;
 }
 .lg-toast-region {
   top: max(1rem, env(safe-area-inset-top));

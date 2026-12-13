@@ -9,33 +9,21 @@ import {
   getOpenCodeConfigPath,
   readOpenCodeConfig,
 } from "./opencodeSync.js";
-import { exec } from "child_process";
-import { promisify } from "util";
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 import fs from "fs/promises";
 import os from "os";
-
-const execAsync = promisify(exec);
 
 const getConfigDir = getOpenCodeConfigDir;
 const getConfigPath = getOpenCodeConfigPath;
 
-// Check if opencode CLI is installed (via which/where or config file exists)
+// Check if opencode CLI is installed (via PATH lookup or config file exists)
 const checkOpenCodeInstalled = async () => {
+  if (await findExecutableInPath("opencode")) return true;
   try {
-    const isWindows = os.platform() === "win32";
-    const command = isWindows ? "where opencode" : "which opencode";
-    const env = isWindows
-      ? { ...process.env, PATH: `${process.env.APPDATA}\\npm;${process.env.PATH}` }
-      : process.env;
-    await execAsync(command, { windowsHide: true, env });
+    await fs.access(getConfigPath());
     return true;
   } catch {
-    try {
-      await fs.access(getConfigPath());
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 };
 
@@ -89,6 +77,7 @@ export async function GET() {
 
 // POST - Apply 9Router as openai-compatible provider (multi-model support)
 export async function POST(request) {
+  invalidateCliStatusesCache();
   try {
     const { baseUrl, apiKey, model, models, activeModel, subagentModel } = await request.json();
 
@@ -172,6 +161,7 @@ export async function POST(request) {
 
 // PATCH - Update specific settings (e.g., clear active model)
 export async function PATCH(request) {
+  invalidateCliStatusesCache();
   try {
     const { clearActiveModel } = await request.json();
     const configPath = getConfigPath();
@@ -208,6 +198,7 @@ export async function PATCH(request) {
 
 // DELETE - Remove 9Router provider or specific models from config
 export async function DELETE(request) {
+  invalidateCliStatusesCache();
   try {
     const { searchParams } = new URL(request.url);
     const modelToRemove = searchParams.get("model");

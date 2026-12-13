@@ -13,6 +13,16 @@ const useSettingsStore = create((set, get) => ({
 
   invalidate: () => set({ lastFetched: 0 }),
 
+  // Optimistically merge updates into local store immediately (with snapshot for rollback)
+  setLocalSettings: (patch) => {
+    const prev = get().settings;
+    set({
+      settings: typeof patch === "function" ? patch(prev) : { ...(prev || {}), ...patch },
+      lastFetched: Date.now(),
+    });
+    return prev;
+  },
+
   // Skips network when cache is fresh; coalesce concurrent in-flight requests
   fetchSettings: async ({ force = false } = {}) => {
     const { lastFetched, settings } = get();

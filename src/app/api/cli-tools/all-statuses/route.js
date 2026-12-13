@@ -1,6 +1,7 @@
 "use server";
 
 import { NextResponse } from "next/server";
+import { getCliStatusesCache, setCliStatusesCache } from "@/lib/cliTools/executableLookup";
 import { GET as claudeGet } from "../claude-settings/route";
 import { GET as codexGet } from "../codex-settings/route";
 import { GET as opencodeGet } from "../opencode-settings/route";
@@ -44,7 +45,15 @@ const STATUS_GETTERS = {
 };
 
 // Batch endpoint: gather all CLI tool statuses in one round-trip
-export async function GET() {
+export async function GET(request) {
+  const forceRefresh = request?.nextUrl?.searchParams?.get("refresh") === "1";
+  if (!forceRefresh) {
+    const cached = getCliStatusesCache();
+    if (cached) {
+      return NextResponse.json(cached);
+    }
+  }
+
   const entries = await Promise.all(
     Object.entries(STATUS_GETTERS).map(async ([toolId, getter]) => {
       try {
@@ -56,5 +65,7 @@ export async function GET() {
       }
     })
   );
-  return NextResponse.json(Object.fromEntries(entries));
+  const result = Object.fromEntries(entries);
+  setCliStatusesCache(result);
+  return NextResponse.json(result);
 }

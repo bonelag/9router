@@ -5,10 +5,7 @@ import { resolveCliApiKey } from "../resolveApiKey.js";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
-import { exec } from "child_process";
-import { promisify } from "util";
-
-const execAsync = promisify(exec);
+import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
 
 const PROVIDER_ID = "9router";
 const getOmpDir = () => path.join(os.homedir(), ".omp", "agent");
@@ -16,22 +13,16 @@ const getOmpDbPath = () => path.join(getOmpDir(), "agent.db");
 const getOmpModelsYmlPath = () => path.join(getOmpDir(), "models.yml");
 
 const checkOmpInstalled = async () => {
-  const isWindows = os.platform() === "win32";
+  if (await findExecutableInPath("omp")) return true;
   try {
-    const command = isWindows ? "where omp" : "which omp";
-    await execAsync(command, { windowsHide: true });
+    await fs.access(getOmpDbPath());
     return true;
   } catch {
     try {
-      await fs.access(getOmpDbPath());
+      await fs.access(getOmpModelsYmlPath());
       return true;
     } catch {
-      try {
-        await fs.access(getOmpModelsYmlPath());
-        return true;
-      } catch {
-        return false;
-      }
+      return false;
     }
   }
 };
@@ -88,6 +79,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  invalidateCliStatusesCache();
   let rawBody;
   try {
     rawBody = await request.json();
@@ -161,6 +153,7 @@ export async function POST(request) {
 }
 
 export async function DELETE() {
+  invalidateCliStatusesCache();
   try {
     let ymlContent = await readModelsYml();
     const regex = new RegExp(`\\s*${PROVIDER_ID}:[\\s\\S]*?(?=\\n\\s*\\w+:|$)`, "g");

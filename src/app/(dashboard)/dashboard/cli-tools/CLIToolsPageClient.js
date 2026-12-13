@@ -3,21 +3,23 @@
 import { useState, useEffect } from "react";
 import { CardSkeleton } from "@/shared/components";
 import { CLI_TOOLS, MITM_TOOLS } from "@/shared/constants/cliTools";
+import { getCached, fetchJsonCached } from "@/shared/utils/clientCache";
 import { MitmLinkCard } from "./components";
 import ToolSummaryCard from "./components/ToolSummaryCard";
 
 const ALL_STATUSES_URL = "/api/cli-tools/all-statuses";
 
 export default function CLIToolsPageClient({ machineId }) {
-  const [loading, setLoading] = useState(true);
-  const [toolStatuses, setToolStatuses] = useState({});
+  const cachedStatuses = getCached(ALL_STATUSES_URL);
+  const [loading, setLoading] = useState(() => !cachedStatuses);
+  const [toolStatuses, setToolStatuses] = useState(() => cachedStatuses || {});
 
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
-        const res = await fetch(ALL_STATUSES_URL);
-        if (res.ok && mounted) setToolStatuses(await res.json());
+        const data = await fetchJsonCached(ALL_STATUSES_URL, { force: true });
+        if (mounted && data) setToolStatuses(data);
       } catch (error) {
         console.log("Error fetching tool statuses:", error);
       } finally {
