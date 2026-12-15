@@ -14,7 +14,7 @@ export {
   getCombos, getComboById, getComboByName,
   createCombo, updateCombo, deleteCombo,
   getModelAliases, setModelAlias, deleteModelAlias,
-  getCustomModels, addCustomModel, deleteCustomModel, deleteCustomModelsForProvider,
+  getCustomModels, addCustomModel, addCustomModelsBatch, deleteCustomModel, deleteCustomModelsBatch, deleteCustomModelsForProvider,
   getMitmAlias, setMitmAliasAll,
   getPricing, getPricingForModel, updatePricing, resetPricing, resetAllPricing,
   exportDb, importDb,

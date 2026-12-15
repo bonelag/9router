@@ -5,6 +5,7 @@ import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
 import Drawer from "@/shared/components/Drawer";
 import Pagination from "@/shared/components/Pagination";
+import HorizontalScrollArea from "@/shared/components/HorizontalScrollArea";
 import { cn } from "@/shared/utils/cn";
 import { AI_PROVIDERS, getProviderByAlias } from "@/shared/constants/providers";
 import { getInputTokens, getOutputTokens, getCachedTokens, getCacheCreationTokens } from "./tokenDisplay";
@@ -289,8 +290,8 @@ export default function RequestDetailsTab({ resetToken = 0 } = {}) {
         </div>
       </Card>
 
-      <Card padding="none">
-        <div className="overflow-x-auto">
+      <Card padding="none" className="overflow-clip">
+        <HorizontalScrollArea>
           <table className="w-full min-w-[960px]">
             <thead>
               <tr className="border-b border-black/5 dark:border-white/5">
@@ -377,7 +378,7 @@ export default function RequestDetailsTab({ resetToken = 0 } = {}) {
               )}
             </tbody>
           </table>
-        </div>
+        </HorizontalScrollArea>
 
         {!loading && details.length > 0 && (
           <div className="border-t border-black/5 dark:border-white/5">

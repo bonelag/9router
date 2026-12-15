@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import PropTypes from "prop-types";
 import { Badge, Button, Input, Modal, Select } from "@/shared/components";
 import { buildCustomProviderHeaders } from "@/shared/utils/customProviderHeaders";
@@ -53,16 +53,17 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
 
-  // openai: reset baseUrl when apiType changes; anthropic: reset checks when opened
-  useEffect(() => {
-    if (config.hasApiType) {
-      setFormData((prev) => ({ ...prev, baseUrl: config.defaultBaseUrl }));
-    } else if (isOpen) {
-      setValidationResult(null);
-      setCheckKey("");
-      setCheckModelId("");
-    }
-  }, [config.hasApiType ? formData.apiType : isOpen]);
+  const resetModalState = () => {
+    setFormData(initialFormData());
+    setCheckKey("");
+    setCheckModelId("");
+    setValidationResult(null);
+  };
+
+  const handleClose = () => {
+    resetModalState();
+    onClose();
+  };
 
   const handleSubmit = async () => {
     if (!formData.name.trim() || !formData.prefix.trim() || !formData.baseUrl.trim()) return;
@@ -72,6 +73,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
         formData.customUserAgent,
         formData.customHeaders
       );
+      const shouldSaveInitialKey = validationResult?.valid === true && !!checkKey.trim();
 
       const res = await fetch("/api/provider-nodes", {
         method: "POST",
@@ -84,14 +86,19 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           type: config.type,
           headersEnabled: true,
           customHeaders,
+          ...(shouldSaveInitialKey
+            ? {
+                initialApiKey: checkKey.trim(),
+                initialTestStatus: "active",
+                ...(checkModelId.trim() ? { initialDefaultModel: checkModelId.trim() } : {}),
+              }
+            : {}),
         }),
       });
       const data = await res.json();
       if (res.ok) {
-        onCreated(data.node);
-        setFormData(initialFormData());
-        setCheckKey("");
-        setValidationResult(null);
+        onCreated(data.node, data.connection || null);
+        resetModalState();
       }
     } catch (error) {
       console.log(`Error creating ${config.errorLabel} node:`, error);
@@ -139,6 +146,9 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           {method === "chat" && (
             <span className="text-sm text-text-muted">(via inference test)</span>
           )}
+          <span className="text-xs text-emerald-600 dark:text-emerald-400">
+            Will be saved as API key #1
+          </span>
         </>
       );
     }
@@ -151,7 +161,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
   };
 
   return (
-    <Modal isOpen={isOpen} title={config.title} onClose={onClose}>
+    <Modal isOpen={isOpen} title={config.title} onClose={handleClose}>
       <div className="flex flex-col gap-4">
         <Input
           label="Name"
@@ -172,20 +182,29 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
             label="API Type"
             options={API_TYPE_OPTIONS}
             value={formData.apiType}
-            onChange={(e) => setFormData({ ...formData, apiType: e.target.value })}
+            onChange={(e) => {
+              setFormData({ ...formData, apiType: e.target.value, baseUrl: config.defaultBaseUrl });
+              setValidationResult(null);
+            }}
           />
         )}
         <Input
           label="Base URL"
           value={formData.baseUrl}
-          onChange={(e) => setFormData({ ...formData, baseUrl: e.target.value })}
+          onChange={(e) => {
+            setFormData({ ...formData, baseUrl: e.target.value });
+            setValidationResult(null);
+          }}
           placeholder={config.defaultBaseUrl}
           hint={config.baseUrlHint}
         />
         <Input
           label="Custom User-Agent"
           value={formData.customUserAgent}
-          onChange={(e) => setFormData({ ...formData, customUserAgent: e.target.value })}
+          onChange={(e) => {
+            setFormData({ ...formData, customUserAgent: e.target.value });
+            setValidationResult(null);
+          }}
           placeholder="Mozilla/5.0 ... Chrome/136.0.0.0 Safari/537.36"
           hint="Leave blank to use the default Chrome User-Agent."
         />
@@ -205,6 +224,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
                   ...formData,
                   customHeaders: [...formData.customHeaders, { key: "", value: "" }],
                 });
+                setValidationResult(null);
               }}
             >
               + Add
@@ -221,6 +241,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
                       const newHeaders = [...formData.customHeaders];
                       newHeaders[idx] = { ...newHeaders[idx], key: e.target.value };
                       setFormData({ ...formData, customHeaders: newHeaders });
+                      setValidationResult(null);
                     }}
                     className="flex-1"
                   />
@@ -231,6 +252,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
                       const newHeaders = [...formData.customHeaders];
                       newHeaders[idx] = { ...newHeaders[idx], value: e.target.value };
                       setFormData({ ...formData, customHeaders: newHeaders });
+                      setValidationResult(null);
                     }}
                     className="flex-1"
                   />
@@ -240,6 +262,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
                     onClick={() => {
                       const newHeaders = formData.customHeaders.filter((_, i) => i !== idx);
                       setFormData({ ...formData, customHeaders: newHeaders });
+                      setValidationResult(null);
                     }}
                     className="text-text-muted hover:!text-red-500 p-2 mt-1"
                   />
@@ -249,10 +272,14 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           )}
         </div>
         <Input
-          label="API Key (for Check)"
+          label="API Key"
           type="password"
           value={checkKey}
-          onChange={(e) => setCheckKey(e.target.value)}
+          onChange={(e) => {
+            setCheckKey(e.target.value);
+            setValidationResult(null);
+          }}
+          hint="Optional. If checked and valid, this key will automatically be saved as API key #1 when you click Create."
         />
         <Input
           label="Model ID (optional)"
@@ -285,7 +312,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           >
             {submitting ? "Creating..." : "Create"}
           </Button>
-          <Button onClick={onClose} variant="ghost" fullWidth>
+          <Button onClick={handleClose} variant="ghost" fullWidth>
             Cancel
           </Button>
         </div>

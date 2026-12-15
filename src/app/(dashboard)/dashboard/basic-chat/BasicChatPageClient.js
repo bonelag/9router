@@ -388,6 +388,7 @@ export default function BasicChatPageClient() {
   const [isHydrated, setIsHydrated] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
+  const [modelProviderFilter, setModelProviderFilter] = useState("all");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [thinkingLevel, setThinkingLevel] = useState(() => {
     if (typeof window === "undefined") return "medium";
@@ -405,7 +406,9 @@ export default function BasicChatPageClient() {
   const textareaRef = useRef(null);
   const abortRef = useRef(null);
   const initializedRef = useRef(false);
+  const modelMenuTriggerRef = useRef(null);
   const modelMenuRef = useRef(null);
+  const historyButtonRef = useRef(null);
   const historyMenuRef = useRef(null);
   const thinkingMenuRef = useRef(null);
 
@@ -504,11 +507,16 @@ export default function BasicChatPageClient() {
 
   useEffect(() => {
     const handleClickOutside = (event) => {
-      if (modelMenuRef.current && !modelMenuRef.current.contains(event.target)) {
+      const clickedModelTrigger = modelMenuTriggerRef.current?.contains(event.target);
+      const clickedModelMenu = modelMenuRef.current?.contains(event.target);
+      if (!clickedModelTrigger && !clickedModelMenu) {
         setModelMenuOpen(false);
         setModelSearch("");
+        setModelProviderFilter("all");
       }
-      if (historyMenuRef.current && !historyMenuRef.current.contains(event.target)) {
+      const clickedHistoryTrigger = historyButtonRef.current?.contains(event.target);
+      const clickedHistoryMenu = historyMenuRef.current?.contains(event.target);
+      if (!clickedHistoryTrigger && !clickedHistoryMenu) {
         setHistoryOpen(false);
       }
       if (thinkingMenuRef.current && !thinkingMenuRef.current.contains(event.target)) {
@@ -535,8 +543,11 @@ export default function BasicChatPageClient() {
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    const maxHeight = 84;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 84)}px`;
+    const nextHeight = Math.min(el.scrollHeight, maxHeight);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
   }, [draft]);
 
   const modelIndex = useMemo(() => {
@@ -592,6 +603,21 @@ export default function BasicChatPageClient() {
       })
       .filter((group) => group.models.length > 0);
   }, [providerGroups, modelSearch]);
+
+  const visibleProviderGroups = useMemo(() => {
+    if (modelProviderFilter === "all") return filteredProviderGroups;
+    return filteredProviderGroups.filter((group) => group.providerId === modelProviderFilter);
+  }, [filteredProviderGroups, modelProviderFilter]);
+
+  const totalMatchingModels = useMemo(
+    () => filteredProviderGroups.reduce((sum, group) => sum + group.models.length, 0),
+    [filteredProviderGroups]
+  );
+
+  const visibleModelCount = useMemo(
+    () => visibleProviderGroups.reduce((sum, group) => sum + group.models.length, 0),
+    [visibleProviderGroups]
+  );
 
   const sessionItems = useMemo(() => [...sessions].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()), [sessions]);
   const canSend = !isSending && !!activeModel && (mode === "image"
@@ -738,6 +764,7 @@ export default function BasicChatPageClient() {
     setActiveModelId(nextModel.id);
     setModelMenuOpen(false);
     setModelSearch("");
+    setModelProviderFilter("all");
   };
 
   const handleSelectModel = (modelId) => {
@@ -770,6 +797,7 @@ export default function BasicChatPageClient() {
     setActiveModelId(model.id);
     setModelMenuOpen(false);
     setModelSearch("");
+    setModelProviderFilter("all");
   };
 
   const handleAttachFiles = async (event) => {
@@ -1184,142 +1212,229 @@ export default function BasicChatPageClient() {
   };
 
   return (
-    <div className="relative flex-1 flex flex-col h-full min-h-0 min-w-0 bg-bg text-text-main overflow-hidden">
+    <div className="lg-surface relative flex-1 flex flex-col h-full min-h-0 min-w-0 rounded-[22px] text-text-main overflow-hidden">
       <style dangerouslySetInnerHTML={{ __html: `
         .chat-markdown { word-break: break-word; }
         .chat-markdown p { margin-bottom: 0.75em; }
         .chat-markdown p:last-child { margin-bottom: 0; }
-        .chat-markdown pre { background: color-mix(in srgb, currentColor 6%, transparent); padding: 1rem; border-radius: 0.75rem; overflow-x: auto; margin-top: 0.5em; margin-bottom: 0.75em; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+        .chat-markdown pre { background: var(--lg-inset-bg); padding: 1rem; border-radius: 0.75rem; overflow-x: auto; margin-top: 0.5em; margin-bottom: 0.75em; border: 1px solid var(--lg-border); }
         .chat-markdown code { font-family: ui-monospace, monospace; font-size: 0.875em; }
         .chat-markdown pre code { background: transparent; padding: 0; color: inherit; }
-        .chat-markdown :not(pre) > code { background: color-mix(in srgb, currentColor 10%, transparent); padding: 0.15rem 0.3rem; border-radius: 0.3rem; }
+        .chat-markdown :not(pre) > code { background: var(--lg-inset-bg); padding: 0.15rem 0.35rem; border-radius: 0.35rem; border: 1px solid var(--lg-border); }
         .chat-markdown ul { list-style-type: disc; padding-left: 1.5em; margin-bottom: 0.75em; }
         .chat-markdown ol { list-style-type: decimal; padding-left: 1.5em; margin-bottom: 0.75em; }
         .chat-markdown li { margin-bottom: 0.25em; }
-        .chat-markdown a { color: #3b82f6; text-decoration: underline; text-underline-offset: 2px; }
+        .chat-markdown a { color: var(--color-primary); text-decoration: underline; text-underline-offset: 2px; }
         .chat-markdown h1, .chat-markdown h2, .chat-markdown h3, .chat-markdown h4 { font-weight: 600; margin-top: 1.5em; margin-bottom: 0.5em; line-height: 1.3; }
         .chat-markdown h1 { font-size: 1.5em; }
         .chat-markdown h2 { font-size: 1.3em; }
         .chat-markdown h3 { font-size: 1.1em; }
-        .chat-markdown blockquote { border-left: 3px solid color-mix(in srgb, currentColor 20%, transparent); padding-left: 1em; opacity: 0.75; margin-bottom: 0.75em; }
+        .chat-markdown blockquote { border-left: 3px solid var(--lg-border); padding-left: 1em; opacity: 0.8; margin-bottom: 0.75em; }
       `}} />
-      <div className="relative mx-auto flex flex-1 h-full min-h-0 w-full max-w-4xl flex-col">
-        <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 lg:px-6">
-          <div ref={modelMenuRef} className="relative">
+      <div className="relative flex flex-1 h-full min-h-0 w-full flex-col">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-4 py-3 lg:px-5">
+          <div ref={modelMenuTriggerRef} className="relative">
             <button
               type="button"
               aria-expanded={modelMenuOpen}
               aria-haspopup="menu"
               aria-controls="chat-model-menu"
               onClick={() => setModelMenuOpen((value) => {
-                if (value) setModelSearch("");
+                if (value) {
+                  setModelSearch("");
+                  setModelProviderFilter("all");
+                } else {
+                  setHistoryOpen(false);
+                }
                 return !value;
               })}
-              className="flex items-center gap-3 rounded-2xl border border-border bg-surface-2 px-4 py-3 text-left transition hover:bg-surface-3"
+              className="lg-inset lg-interactive flex items-center gap-3 rounded-[14px] px-3.5 py-2 text-left max-w-[min(360px,62vw)]"
             >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-primary/12 text-primary">
+                <span className="material-symbols-outlined text-[18px]">smart_toy</span>
+              </span>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-text-main">{modelLabel}</span>
-                  <span className="material-symbols-outlined text-[18px] text-text-muted">expand_more</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-sm font-semibold text-text-main">{modelLabel}</span>
+                  <span className="material-symbols-outlined shrink-0 text-[18px] text-text-muted">expand_more</span>
                 </div>
-                <p className="truncate text-xs text-text-muted">{modelSubLabel}</p>
+                <p className="truncate text-[11px] font-mono text-text-muted">{modelSubLabel}</p>
               </div>
             </button>
-
-            {modelMenuOpen ? (
-              <div id="chat-model-menu" role="menu" className="absolute left-0 top-[calc(100%+10px)] z-30 w-[min(560px,calc(100vw-2rem))] overflow-hidden rounded-[20px] border border-border bg-surface shadow-[var(--lg-shadow)]">
-                <div className="border-b border-border px-4 py-3">
-                  <p className="text-xs uppercase tracking-[0.22em] text-text-muted">Models</p>
-                  <p className="text-sm text-text-muted">Only from connected providers</p>
-                </div>
-                <div className="border-b border-border p-3">
-                  <div className="flex items-center gap-2 rounded-[14px] border border-border bg-surface-2 px-3 py-2 focus-within:border-primary/40">
-                    <span className="material-symbols-outlined text-[18px] text-text-muted">search</span>
-                    <input
-                      autoFocus
-                      value={modelSearch}
-                      onChange={(event) => setModelSearch(event.target.value)}
-                      placeholder="Search model or provider…"
-                      className="w-full bg-transparent text-sm text-text-main outline-none placeholder:text-text-muted"
-                    />
-                    {modelSearch ? (
-                      <button
-                        type="button"
-                        onClick={() => setModelSearch("")}
-                        className="text-text-muted hover:text-text-main"
-                        aria-label="Clear search"
-                      >
-                        <span className="material-symbols-outlined text-[18px]">close</span>
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="max-h-[60vh] overflow-y-auto p-2 custom-scrollbar">
-                  {filteredProviderGroups.length === 0 ? (
-                    <div className="rounded-[16px] border border-dashed border-border bg-surface-2 px-4 py-6 text-center text-sm text-text-muted">
-                      No models match “{modelSearch}”.
-                    </div>
-                  ) : filteredProviderGroups.map((group) => (
-                    <div key={group.providerId} className="mb-2 rounded-[16px] border border-border bg-surface-2 p-2">
-                      <div className="flex items-center justify-between px-2 py-2">
-                        <p className="text-sm font-semibold text-text-main">{group.providerName}</p>
-                        <Badge size="sm" variant="default">{group.models.length}</Badge>
-                      </div>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {group.models.map((model) => {
-                          const isActive = model.id === activeModelId;
-                          return (
-                            <button
-                              key={model.id}
-                              type="button"
-                              onClick={() => handleSelectModel(model.id)}
-                              className={`rounded-[14px] border px-3 py-3 text-left transition ${isActive ? "border-primary/40 bg-primary/10" : "border-border bg-surface-2 hover:bg-surface-2"}`}
-                            >
-                              <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0">
-                                  <p className="truncate text-sm font-medium text-text-main">{model.name}</p>
-                                  <p className="truncate text-[11px] text-text-muted">
-                                    {model.displayModel || model.requestModel}
-                                  </p>
-                                </div>
-                                {isActive ? <span className="material-symbols-outlined text-[18px] text-blue-300">check_circle</span> : null}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              aria-expanded={historyOpen}
-              aria-haspopup="dialog"
-              aria-controls="chat-history-menu"
-              onClick={() => setHistoryOpen((value) => !value)}
-              className="rounded-2xl border border-border bg-surface-2 px-4 py-3 text-sm text-text-main transition hover:bg-surface-3"
-            >
-              History
-            </button>
-            <Button variant="ghost" size="sm" icon="add" onClick={handleNewChat} disabled={!activeModel}>
+            <div ref={historyButtonRef}>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon="history"
+                aria-expanded={historyOpen}
+                aria-haspopup="dialog"
+                aria-controls="chat-history-menu"
+                onClick={() => setHistoryOpen((value) => {
+                  if (!value) setModelMenuOpen(false);
+                  return !value;
+                })}
+              >
+                History
+                {sessionItems.length > 0 ? (
+                  <span className="ml-0.5 rounded-full bg-black/[0.07] dark:bg-white/10 px-1.5 py-0.5 text-[10px] leading-none tabular-nums">
+                    {sessionItems.length}
+                  </span>
+                ) : null}
+              </Button>
+            </div>
+            <Button variant="primary" size="sm" icon="add" onClick={handleNewChat} disabled={!activeModel}>
               New chat
             </Button>
           </div>
         </div>
 
+        {modelMenuOpen ? (
+          <div
+            id="chat-model-menu"
+            ref={modelMenuRef}
+            role="menu"
+            className="lg-menu absolute left-4 top-[68px] z-30 flex max-h-[calc(100%-80px)] w-[min(540px,calc(100%-2rem))] flex-col overflow-hidden rounded-[18px] border border-border lg:left-5"
+          >
+            <div className="shrink-0 border-b border-border-subtle p-3 space-y-2.5">
+              <div className="lg-inset flex items-center gap-2 rounded-[12px] px-3 py-1.5 focus-within:border-primary/45">
+                <span className="material-symbols-outlined text-[18px] text-text-muted">search</span>
+                <input
+                  autoFocus
+                  value={modelSearch}
+                  onChange={(event) => setModelSearch(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setModelMenuOpen(false);
+                      setModelSearch("");
+                      setModelProviderFilter("all");
+                    }
+                  }}
+                  placeholder="Search model or provider…"
+                  className="w-full border-0 rounded-none bg-transparent text-sm text-text-main shadow-none outline-none focus:border-0 focus:bg-transparent focus:shadow-none focus:outline-none placeholder:text-text-muted"
+                />
+                <span className="shrink-0 text-[11px] font-medium tabular-nums text-text-muted">
+                  {visibleModelCount}
+                </span>
+                {modelSearch ? (
+                  <button
+                    type="button"
+                    onClick={() => setModelSearch("")}
+                    className="text-text-muted hover:text-text-main"
+                    aria-label="Clear search"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">close</span>
+                  </button>
+                ) : null}
+              </div>
+
+              {providerGroups.length > 1 ? (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scroll-thin-x">
+                  <button
+                    type="button"
+                    onClick={() => setModelProviderFilter("all")}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition ${
+                      modelProviderFilter === "all"
+                        ? "border-primary/45 bg-primary/12 text-primary font-semibold"
+                        : "border-border bg-black/[0.02] dark:bg-white/[0.04] text-text-muted hover:text-text-main hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
+                    }`}
+                  >
+                    <span>All</span>
+                    <span className="text-[10px] opacity-80 tabular-nums">{totalMatchingModels}</span>
+                  </button>
+                  {providerGroups.map((group) => {
+                    const isSelected = modelProviderFilter === group.providerId;
+                    const count = filteredProviderGroups.find((item) => item.providerId === group.providerId)?.models.length || 0;
+                    return (
+                      <button
+                        key={group.providerId}
+                        type="button"
+                        onClick={() => setModelProviderFilter(group.providerId)}
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition ${
+                          isSelected
+                            ? "border-primary/45 bg-primary/12 text-primary font-semibold"
+                            : "border-border bg-black/[0.02] dark:bg-white/[0.04] text-text-muted hover:text-text-main hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
+                        }`}
+                      >
+                        <span className="max-w-[140px] truncate">{group.providerName}</span>
+                        <span className="text-[10px] opacity-80 tabular-nums">{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2 pb-3 space-y-2.5 custom-scrollbar overscroll-contain">
+              {visibleProviderGroups.length === 0 ? (
+                <div className="lg-inset rounded-[14px] border border-dashed border-border px-4 py-6 text-center text-sm text-text-muted space-y-2">
+                  <p>No models match{modelSearch ? ` “${modelSearch}”` : ""}.</p>
+                  {modelProviderFilter !== "all" && totalMatchingModels > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setModelProviderFilter("all")}
+                      className="text-xs font-medium text-primary underline underline-offset-2 hover:opacity-80"
+                    >
+                      Show matches across all providers
+                    </button>
+                  ) : null}
+                </div>
+              ) : visibleProviderGroups.map((group) => (
+                <div key={group.providerId} className="space-y-1">
+                  {modelProviderFilter === "all" ? (
+                    <div className="flex items-center justify-between px-2 py-0.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">{group.providerName}</p>
+                      <Badge size="sm" variant="default">{group.models.length}</Badge>
+                    </div>
+                  ) : null}
+                  <div className="flex flex-col gap-0.5">
+                    {group.models.map((model) => {
+                      const isActive = model.id === activeModelId;
+                      return (
+                        <button
+                          key={model.id}
+                          type="button"
+                          onClick={() => handleSelectModel(model.id)}
+                          className={`group flex w-full items-center justify-between gap-3 rounded-[11px] border px-2.5 py-2 text-left transition ${
+                            isActive
+                              ? "border-primary/45 bg-primary/10"
+                              : "border-transparent hover:border-border/70 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[13px] font-medium text-text-main">{model.name}</p>
+                            <p className="truncate text-[11px] font-mono leading-tight text-text-muted">
+                              {model.displayModel || model.requestModel}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {model.isImageGen ? (
+                              <span className="rounded-md bg-black/[0.06] dark:bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-medium text-text-muted">
+                                Image
+                              </span>
+                            ) : null}
+                            {isActive ? <span className="material-symbols-outlined text-[18px] text-primary">check_circle</span> : null}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         {historyOpen ? (
-          <div id="chat-history-menu" ref={historyMenuRef} role="dialog" aria-label="Recent chats" className="absolute right-4 top-[72px] z-20 w-[min(360px,calc(100vw-2rem))] rounded-[20px] border border-border bg-surface p-2 shadow-[var(--lg-shadow)] lg:right-6">
-            <div className="px-3 py-2">
+          <div id="chat-history-menu" ref={historyMenuRef} role="dialog" aria-label="Recent chats" className="lg-menu absolute right-4 top-[68px] z-20 flex max-h-[calc(100%-80px)] w-[min(360px,calc(100%-2rem))] flex-col overflow-hidden rounded-[18px] border border-border p-2 lg:right-5">
+            <div className="shrink-0 px-3 py-2">
               <p className="text-xs uppercase tracking-[0.22em] text-text-muted">Recent chats</p>
             </div>
-            <div className="max-h-[48vh] space-y-2 overflow-y-auto p-1 custom-scrollbar">
+            <div className="flex-1 min-h-0 space-y-1.5 overflow-y-auto p-1 custom-scrollbar overscroll-contain">
               {sessionItems.length === 0 ? (
-                <div className="rounded-[16px] border border-dashed border-border bg-surface-2 p-4 text-sm text-text-muted">
+                <div className="lg-inset rounded-[14px] border border-dashed border-border p-4 text-center text-sm text-text-muted">
                   No conversations yet.
                 </div>
               ) : sessionItems.map((session) => {
@@ -1328,7 +1443,7 @@ export default function BasicChatPageClient() {
                 return (
                   <div
                     key={session.id}
-                    className={`group flex items-center gap-2 rounded-[16px] border px-2 transition ${isActive ? "border-primary/40 bg-primary/10" : "border-border bg-surface-2 hover:bg-surface-3"}`}
+                    className={`group flex items-center gap-2 rounded-[14px] border px-2 transition ${isActive ? "border-primary/45 bg-primary/10" : "border-transparent hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"}`}
                   >
                     <button
                       type="button"
@@ -1346,7 +1461,7 @@ export default function BasicChatPageClient() {
                     <button
                       type="button"
                       onClick={() => handleDeleteSession(session.id)}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-full text-text-muted opacity-0 transition hover:bg-surface-3 hover:text-rose-500 group-hover:opacity-100"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-full text-text-muted opacity-0 transition hover:bg-rose-500/10 hover:text-rose-500 group-hover:opacity-100"
                       aria-label="Delete conversation"
                     >
                       <span className="material-symbols-outlined text-[18px]">delete</span>
@@ -1359,7 +1474,7 @@ export default function BasicChatPageClient() {
         ) : null}
 
         {loadError ? (
-          <div className="mx-4 mt-4 rounded-[18px] border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-rose-100 lg:mx-8">
+          <div className="mx-4 mt-3 rounded-[16px] border border-rose-500/25 bg-rose-500/10 px-4 py-3 text-rose-600 dark:text-rose-200 lg:mx-6">
             <div className="flex items-start gap-3">
               <span className="material-symbols-outlined text-[20px]">error</span>
               <p className="text-sm leading-6">{loadError}</p>
@@ -1370,22 +1485,30 @@ export default function BasicChatPageClient() {
         <div className="flex flex-1 flex-col min-h-0">
           <div className="flex-1 overflow-y-auto py-4 custom-scrollbar">
             {currentMessages.length === 0 ? (
-              <div className="flex min-h-[50vh] items-center justify-center px-4 text-center">
-                <div className="max-w-xl space-y-4">
-                  <div className="mx-auto flex size-16 items-center justify-center rounded-[20px] border border-border bg-surface-2 text-text-main">
-                    <span className="material-symbols-outlined text-[30px]">chat</span>
+              <div className="flex min-h-full items-center justify-center px-4 py-8 text-center">
+                <div className="max-w-lg space-y-4">
+                  <div className="mx-auto flex size-14 items-center justify-center rounded-[18px] border border-primary/20 bg-primary/12 text-primary">
+                    <span className="material-symbols-outlined text-[28px]">chat</span>
                   </div>
                   <div className="space-y-2">
-                    <h2 className="text-2xl font-semibold text-text-main">Start a conversation</h2>
-                    <p className="text-sm leading-6 text-text-main/60">
+                    <h2 className="text-xl font-semibold tracking-tight text-text-main">Start a conversation</h2>
+                    <p className="text-sm leading-6 text-text-muted">
                       Simple chat interface to interact with any AI model from connected providers. Select a model and start chatting!
                     </p>
                   </div>
+                  {activeModel ? (
+                    <div className="pt-1">
+                      <span className="lg-inset inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs text-text-muted">
+                        <span className="size-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                        <span className="font-mono text-text-main">{activeModel.displayModel || activeModel.name}</span>
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             ) : null}
 
-            <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4">
+            <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 lg:px-6">
               {currentMessages.map((message) => {
                 const isUser = message.role === "user";
                 const isAssistant = message.role === "assistant";
@@ -1402,10 +1525,15 @@ export default function BasicChatPageClient() {
                 const showAssistantActions = isAssistant && message.status !== "streaming";
 
                 return (
-                  <div key={message.id} className={`flex w-full ${isUser ? "justify-end" : "justify-start"} mb-6`}>
-                    <div className={`max-w-[min(88%,42rem)] ${isUser ? "rounded-3xl bg-surface-2 px-5 py-3.5 text-text-main" : "text-text-main"}`}>
-                      <div className="mb-1 flex items-center justify-between gap-3">
-                        <span className="text-xs font-semibold">{isUser ? "You" : activeModel?.name || "Assistant"}</span>
+                  <div key={message.id} className={`flex w-full ${isUser ? "justify-end" : "justify-start"}`}>
+                    <div className={`max-w-[min(88%,42rem)] ${isUser ? "rounded-[22px] rounded-br-[6px] border border-primary/20 bg-primary/12 px-4 py-3 text-text-main" : "text-text-main"}`}>
+                      <div className="mb-1.5 flex items-center gap-2">
+                        {isAssistant ? (
+                          <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary">
+                            <span className="material-symbols-outlined text-[13px]">smart_toy</span>
+                          </span>
+                        ) : null}
+                        <span className="text-xs font-semibold text-text-muted">{isUser ? "You" : activeModel?.name || "Assistant"}</span>
                       </div>
 
                       {message.attachments?.length ? (
@@ -1415,7 +1543,7 @@ export default function BasicChatPageClient() {
                               key={attachment.id}
                               type="button"
                               onClick={() => setPreviewImage(attachment.dataUrl)}
-                              className="overflow-hidden rounded-[18px] border border-border bg-surface-2 transition hover:border-primary/40"
+                              className="overflow-hidden rounded-[16px] border border-border bg-surface-2 transition hover:border-primary/40"
                             >
                               <img src={attachment.dataUrl} alt={attachment.name} className="h-28 w-full object-cover" loading="lazy" decoding="async" />
                             </button>
@@ -1424,18 +1552,18 @@ export default function BasicChatPageClient() {
                       ) : null}
 
                       {reasoning ? (
-                        <div className="mb-2 overflow-hidden rounded-[14px] border border-white/10 bg-white/5">
+                        <div className="lg-inset mb-2.5 overflow-hidden rounded-[14px]">
                           <button
                             type="button"
                             onClick={() => setExpandedReasoning((prev) => ({ ...prev, [message.id]: !reasoningOpen }))}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-white/70 transition hover:bg-white/5"
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-text-muted transition hover:bg-black/[0.03] dark:hover:bg-white/[0.04] hover:text-text-main"
                           >
-                            <span className="material-symbols-outlined text-[16px] text-white/50">psychology</span>
+                            <span className="material-symbols-outlined text-[16px] text-primary">psychology</span>
                             <span>{isStreaming ? "Thinking…" : "Thinking"}</span>
-                            <span className={`material-symbols-outlined ml-auto text-[18px] text-white/40 transition-transform ${reasoningOpen ? "rotate-180" : ""}`}>expand_more</span>
+                            <span className={`material-symbols-outlined ml-auto text-[18px] text-text-muted transition-transform ${reasoningOpen ? "rotate-180" : ""}`}>expand_more</span>
                           </button>
                           {reasoningOpen ? (
-                            <div className="chat-markdown border-t border-white/10 px-3 py-2 text-[13px] leading-6 text-white/60">
+                            <div className="chat-markdown border-t border-border-subtle px-3 py-2 text-[13px] leading-6 text-text-muted">
                               <div dangerouslySetInnerHTML={{ __html: renderMarkdown(reasoning) }} />
                             </div>
                           ) : null}
@@ -1448,7 +1576,7 @@ export default function BasicChatPageClient() {
                       </div>
 
                       {isAssistant && isStreaming && !message.images?.length && message.status !== "error" && mode === "image" ? (
-                        <div className="mt-1 flex items-center gap-2 text-xs text-white/50">
+                        <div className="mt-1 flex items-center gap-2 text-xs text-text-muted">
                           <span className="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
                           <span>Generating image…</span>
                         </div>
@@ -1457,15 +1585,15 @@ export default function BasicChatPageClient() {
                       {message.images?.length ? (
                         <div className="mt-2 grid gap-2 sm:grid-cols-2">
                           {message.images.map((src, index) => (
-                            <div key={index} className="overflow-hidden rounded-[18px] border border-white/10 bg-black/20">
+                            <div key={index} className="lg-inset overflow-hidden rounded-[16px]">
                               <button type="button" onClick={() => setPreviewImage(src)} className="block w-full transition hover:opacity-90">
                                 <img src={src} alt={`Generated ${index + 1}`} className="w-full object-contain" />
                               </button>
-                              <div className="flex items-center justify-end border-t border-white/10 px-2 py-1.5">
+                              <div className="flex items-center justify-end border-t border-border-subtle px-2 py-1.5">
                                 <button
                                   type="button"
                                   onClick={() => downloadImage(src, `image-${index + 1}.png`)}
-                                  className="inline-flex items-center gap-1 text-[11px] text-white/60 transition hover:text-white"
+                                  className="inline-flex items-center gap-1 text-[11px] text-text-muted transition hover:text-text-main"
                                 >
                                   <span className="material-symbols-outlined text-[14px]">download</span>
                                   Download
@@ -1477,40 +1605,40 @@ export default function BasicChatPageClient() {
                       ) : null}
 
                       {showAssistantActions ? (
-                        <div className="mt-2 inline-flex w-fit items-center justify-start gap-0.5 text-white/45">
+                        <div className="mt-2 inline-flex w-fit items-center justify-start gap-0.5 text-text-muted">
                           {assistantVersions.length > 1 ? (
                             <>
                               <button
                                 type="button"
                                 onClick={() => handleSelectAssistantVersion(message.id, activeVersionIndex - 1)}
                                 disabled={isSending || activeVersionIndex <= 0}
-                                className="flex size-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/5 hover:text-white disabled:cursor-default disabled:opacity-25"
+                                className="flex size-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-text-main disabled:cursor-default disabled:opacity-25"
                                 title="Previous version"
                                 aria-label="Previous version"
                               >
                                 <span className="material-symbols-outlined text-[20px]">chevron_left</span>
                               </button>
-                              <span className="min-w-9 text-center text-xs font-medium tabular-nums text-white/65">
+                              <span className="min-w-9 text-center text-xs font-medium tabular-nums text-text-muted">
                                 {activeVersionIndex + 1}/{assistantVersions.length}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => handleSelectAssistantVersion(message.id, activeVersionIndex + 1)}
                                 disabled={isSending || activeVersionIndex >= assistantVersions.length - 1}
-                                className="flex size-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/5 hover:text-white disabled:cursor-default disabled:opacity-25"
+                                className="flex size-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-text-main disabled:cursor-default disabled:opacity-25"
                                 title="Next version"
                                 aria-label="Next version"
                               >
                                 <span className="material-symbols-outlined text-[20px]">chevron_right</span>
                               </button>
-                              <span className="mx-1 h-4 w-px bg-white/10" aria-hidden="true" />
+                              <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
                             </>
                           ) : null}
                           {content ? (
                             <button
                               type="button"
                               onClick={() => copy(content, message.id)}
-                              className="flex size-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/5 hover:text-white"
+                              className="flex size-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-text-main"
                               title={copied === message.id ? "Copied" : "Copy Markdown"}
                               aria-label={copied === message.id ? "Copied" : "Copy Markdown"}
                             >
@@ -1523,7 +1651,7 @@ export default function BasicChatPageClient() {
                             type="button"
                             onClick={() => sendMessage({ retryMessageId: message.id })}
                             disabled={isSending}
-                            className="flex size-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/5 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                            className="flex size-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-text-main disabled:cursor-not-allowed disabled:opacity-40"
                             title="Retry response"
                             aria-label="Retry response"
                           >
@@ -1538,9 +1666,9 @@ export default function BasicChatPageClient() {
             </div>
           </div>
 
-          <div className="shrink-0 pt-2">
-            <div className="mx-auto w-full max-w-3xl px-4 pb-2">
-              <div className="rounded-[26px] bg-surface-2 px-3 pt-3 pb-2 shadow-[var(--lg-shadow)] ring-1 ring-border">
+          <div className="shrink-0 border-t border-border-subtle bg-black/[0.015] dark:bg-white/[0.015] px-4 pt-3 pb-3 lg:px-6">
+            <div className="mx-auto w-full max-w-3xl">
+              <div className="lg-inset rounded-[22px] px-3.5 pt-3 pb-2.5 transition-all focus-within:border-primary/45 focus-within:ring-2 focus-within:ring-primary/15">
                 {attachments.length > 0 ? (
                   <div className="mb-2 flex flex-wrap gap-2 px-1">
                     {attachments.map((attachment) => (
@@ -1568,32 +1696,38 @@ export default function BasicChatPageClient() {
                   onPaste={handlePaste}
                   placeholder={isImageMode ? "Describe an image to generate" : "Message AI"}
                   rows={1}
-                  className="w-full resize-none bg-transparent px-2 text-[15px] leading-6 text-text-main outline-none placeholder:text-text-muted custom-scrollbar max-h-[25vh] overflow-y-auto"
+                  className="block w-full resize-none border-0 rounded-none bg-transparent px-2 text-[15px] leading-6 text-text-main shadow-none outline-none focus:border-0 focus:bg-transparent focus:shadow-none focus:outline-none placeholder:text-text-muted custom-scrollbar max-h-[84px] overflow-y-hidden"
                 />
 
-                <div className="mt-2 flex items-center justify-between gap-3">
+                <div className="mt-2.5 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    <button type="button" aria-label="Attach files" onClick={() => fileInputRef.current?.click()} disabled={!activeModel || loadingData} className="p-2 text-text-muted hover:text-text-main transition rounded-full hover:bg-surface-2">
+                    <button
+                      type="button"
+                      aria-label="Attach files"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={!activeModel || loadingData}
+                      className="flex size-8 items-center justify-center rounded-full text-text-muted transition hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-text-main disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
                       <span className="material-symbols-outlined text-[20px]">attach_file</span>
                     </button>
                     <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleAttachFiles} />
-                    <div className="flex items-center gap-0.5 rounded-full border border-border bg-surface p-0.5">
+                    <div className="lg-inset flex items-center gap-0.5 rounded-full p-0.5">
                       <button
                         type="button"
                         onClick={() => selectMode("chat")}
-                        className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${!isImageMode ? "bg-surface-3 text-text-main" : "text-text-muted hover:text-text-main"}`}
+                        className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${!isImageMode ? "lg-nav-active text-text-main" : "text-text-muted hover:text-text-main"}`}
                         title="Chat mode"
                       >
-                        <span className="material-symbols-outlined text-[16px]">chat</span>
+                        <span className={`material-symbols-outlined text-[16px] ${!isImageMode ? "text-primary" : ""}`}>chat</span>
                         <span>Chat</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => selectMode("image")}
-                        className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${isImageMode ? "bg-surface-3 text-text-main" : "text-text-muted hover:text-text-main"}`}
+                        className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${isImageMode ? "lg-nav-active text-text-main" : "text-text-muted hover:text-text-main"}`}
                         title="Image generation mode"
                       >
-                        <span className="material-symbols-outlined text-[16px]">image</span>
+                        <span className={`material-symbols-outlined text-[16px] ${isImageMode ? "text-primary" : ""}`}>image</span>
                         <span>Image</span>
                       </button>
                     </div>
@@ -1603,7 +1737,7 @@ export default function BasicChatPageClient() {
                       <button
                         type="button"
                         onClick={() => setThinkingMenuOpen((value) => !value)}
-                        className="flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-text-muted transition hover:bg-surface-3 hover:text-text-main"
+                        className="flex items-center gap-1.5 rounded-full border border-border bg-black/[0.02] dark:bg-white/[0.04] px-3 py-1.5 text-xs text-text-muted transition hover:bg-black/[0.05] dark:hover:bg-white/[0.08] hover:text-text-main"
                         title="Thinking effort"
                       >
                         <span className="material-symbols-outlined text-[16px]">{activeThinkingLevel.icon}</span>
@@ -1612,7 +1746,7 @@ export default function BasicChatPageClient() {
                       </button>
 
                       {thinkingMenuOpen ? (
-                        <div className="absolute bottom-[calc(100%+8px)] left-0 z-30 w-52 overflow-hidden rounded-[16px] border border-border bg-surface p-1.5 shadow-[var(--lg-shadow)]">
+                        <div className="lg-menu absolute bottom-[calc(100%+8px)] left-0 z-30 w-52 overflow-hidden rounded-[16px] border border-border p-1.5">
                           <p className="px-3 py-2 text-[10px] uppercase tracking-[0.22em] text-text-muted">Thinking effort</p>
                           {THINKING_LEVELS.map((level) => {
                             const isActive = level.value === thinkingLevel;
@@ -1624,9 +1758,9 @@ export default function BasicChatPageClient() {
                                   setThinkingLevel(level.value);
                                   setThinkingMenuOpen(false);
                                 }}
-                                className={`flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-left text-sm transition ${isActive ? "bg-primary/10 text-text-main" : "text-text-muted hover:bg-surface-2 hover:text-text-main"}`}
+                                className={`flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-left text-sm transition ${isActive ? "bg-primary/10 text-text-main" : "text-text-muted hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-text-main"}`}
                               >
-                                <span className="material-symbols-outlined text-[18px]">{level.icon}</span>
+                                <span className={`material-symbols-outlined text-[18px] ${isActive ? "text-primary" : ""}`}>{level.icon}</span>
                                 <span className="flex-1 font-medium">{level.label}</span>
                                 {isActive ? <span className="material-symbols-outlined text-[18px] text-primary">check</span> : null}
                               </button>
@@ -1637,27 +1771,33 @@ export default function BasicChatPageClient() {
                     </div>
                     ) : null}
 
-                    <span className="text-xs font-medium text-text-muted truncate max-w-[120px]">{activeModel ? activeModel.name : "No model"}</span>
+                    <span className="hidden sm:inline text-xs font-medium text-text-muted truncate max-w-[140px]">{activeModel ? activeModel.name : "No model"}</span>
                   </div>
 
                   <div className="flex items-center gap-2">
                     {isSending ? (
-                      <button type="button" aria-label="Stop generating" onClick={handleStop} className="p-2 text-text-main bg-surface-2 hover:bg-surface-3 transition rounded-full h-8 w-8 flex items-center justify-center">
+                      <button type="button" aria-label="Stop generating" onClick={handleStop} className="flex size-8 items-center justify-center rounded-full border border-rose-500/25 bg-rose-500/15 text-rose-500 transition hover:bg-rose-500/25">
                         <span className="material-symbols-outlined text-[16px]">stop</span>
                       </button>
                     ) : null}
-                    <button type="button" aria-label="Send message" onClick={() => sendMessage()} disabled={!canSend} className={`h-8 w-8 rounded-full flex items-center justify-center transition ${canSend ? 'bg-primary text-white hover:bg-primary/90' : 'bg-surface-2 text-text-muted cursor-not-allowed'}`}>
+                    <button
+                      type="button"
+                      aria-label="Send message"
+                      onClick={() => sendMessage()}
+                      disabled={!canSend}
+                      className={`flex size-8 items-center justify-center rounded-full transition ${canSend ? "bg-primary text-white shadow-sm shadow-primary/25 hover:bg-primary-hover active:scale-95" : "bg-black/[0.06] dark:bg-white/[0.08] text-text-muted/60 cursor-not-allowed"}`}
+                    >
                       <span className="material-symbols-outlined text-[16px]">arrow_upward</span>
                     </button>
                   </div>
                 </div>
               </div>
+
+              <p className="mt-2 text-center text-[11px] text-text-muted/80">
+                Model list is filtered from connected providers.
+              </p>
             </div>
           </div>
-
-          <p className="mx-auto mt-2 max-w-3xl px-4 pb-4 text-center text-[11px] text-text-muted">
-            Model list is filtered from connected providers.
-          </p>
         </div>
       </div>
 

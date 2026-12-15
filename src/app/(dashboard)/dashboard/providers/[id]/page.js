@@ -586,39 +586,58 @@ export default function ProviderDetailPage() {
         });
       }
 
-      // 3. For any server model not present in staticModels, add to customModels if missing
+      // 3. For any server model not present in staticModels, batch-add missing entries in one request
       const staticIdSet = new Set(staticModels.map((m) => m.id));
+      const existingCustomIds = new Set(
+        customModels
+          .filter((entry) => entry.providerAlias === providerStorageAlias && (entry.kind || entry.type || "llm") === "llm")
+          .map((entry) => entry.id)
+      );
+      const customsToAdd = [];
       for (const sm of cleanServerModels) {
-        if (!staticIdSet.has(sm.id)) {
-          const alreadyExists = customModels.some(
-            (entry) => entry.providerAlias === providerStorageAlias && entry.id === sm.id && (entry.kind || entry.type || "llm") === "llm"
-          );
-          if (!alreadyExists) {
-            await fetch("/api/models/custom", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                providerAlias: providerStorageAlias,
-                id: sm.id,
-                type: "llm",
-                name: sm.name,
-              }),
-            });
-          }
+        if (!staticIdSet.has(sm.id) && !existingCustomIds.has(sm.id)) {
+          existingCustomIds.add(sm.id);
+          customsToAdd.push({
+            providerAlias: providerStorageAlias,
+            id: sm.id,
+            type: "llm",
+            name: sm.name,
+          });
+        }
+      }
+      if (customsToAdd.length > 0) {
+        const addRes = await fetch("/api/models/custom", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerAlias: providerStorageAlias, models: customsToAdd }),
+        });
+        if (!addRes.ok) {
+          const addErr = await addRes.json().catch(() => ({}));
+          throw new Error(addErr.error || "Failed to save fetched models");
         }
       }
 
-      // 4. Remove any custom models for this provider that do NOT exist on the server
-      const customToDelete = customModels.filter(
-        (entry) => entry.providerAlias === providerStorageAlias && (entry.kind || entry.type || "llm") === "llm" && !serverModelIds.has(entry.id)
-      );
-      for (const cm of customToDelete) {
-        const params = new URLSearchParams({ providerAlias: providerStorageAlias, id: cm.id, type: "llm" });
-        await fetch(`/api/models/custom?${params}`, { method: "DELETE" });
+      // 4. Batch-remove any custom models for this provider that do NOT exist on the server
+      const customIdsToDelete = customModels
+        .filter((entry) => entry.providerAlias === providerStorageAlias && (entry.kind || entry.type || "llm") === "llm" && !serverModelIds.has(entry.id))
+        .map((entry) => entry.id);
+      if (customIdsToDelete.length > 0) {
+        const delRes = await fetch("/api/models/custom", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            providerAlias: providerStorageAlias,
+            ids: customIdsToDelete,
+            type: "llm",
+          }),
+        });
+        if (!delRes.ok) {
+          const delErr = await delRes.json().catch(() => ({}));
+          throw new Error(delErr.error || "Failed to remove obsolete models");
+        }
       }
 
-      await fetchDeletedModels();
-      await fetchCustomModels();
+      await Promise.all([fetchDeletedModels(), fetchCustomModels()]);
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("customModelChanged"));
       }
@@ -990,6 +1009,114 @@ export default function ProviderDetailPage() {
     }
   };
 
+  const handleAddCustomModelsBatch = async (
+    items,
+    providerAliasOverride = providerStorageAlias,
+    { allowUpdateExisting = false } = {}
+  ) => {
+    const normalizedMap = new Map();
+    for (const rawItem of items || []) {
+      const isObj = rawItem && typeof rawItem === "object";
+      const rawId = isObj ? rawItem.id : rawItem;
+      const modelId = typeof rawId === "string" ? rawId.trim() : "";
+      if (!modelId) continue;
+      const type = (isObj && rawItem.type) || "llm";
+      const name = isObj && typeof rawItem.name === "string" && rawItem.name.trim() ? rawItem.name.trim() : undefined;
+      const caps = isObj ? rawItem.caps : undefined;
+      const transport = isObj ? rawItem.transport : undefined;
+      normalizedMap.set(`${modelId}|${type}`, {
+        providerAlias: providerAliasOverride,
+        id: modelId,
+        type,
+        kind: type,
+        ...(name ? { name } : {}),
+        ...(caps ? { caps } : {}),
+        ...(transport ? { transport } : {}),
+      });
+    }
+
+    const dedupedItems = Array.from(normalizedMap.values());
+    if (dedupedItems.length === 0) return { addedCount: 0, totalCount: 0 };
+
+    const prevModels = customModels;
+    const prevDeleted = deletedModelIds;
+    const deletedCacheKey = `/api/models/deleted?providerAlias=${encodeURIComponent(providerStorageAlias)}`;
+
+    const existingMap = new Map();
+    for (let idx = 0; idx < prevModels.length; idx += 1) {
+      const entry = prevModels[idx];
+      if (entry.providerAlias !== providerAliasOverride) continue;
+      existingMap.set(`${entry.id}|${entry.kind || entry.type || "llm"}`, idx);
+    }
+
+    const newEntries = [];
+    const updatedMap = new Map();
+    const payloadItems = [];
+
+    for (const item of dedupedItems) {
+      const key = `${item.id}|${item.type}`;
+      const existingIdx = existingMap.get(key);
+      if (existingIdx === undefined) {
+        newEntries.push(item);
+        payloadItems.push(item);
+      } else if (allowUpdateExisting) {
+        const prevEntry = prevModels[existingIdx];
+        updatedMap.set(existingIdx, {
+          ...prevEntry,
+          ...(item.name ? { name: item.name } : {}),
+          ...(item.caps ? { caps: item.caps } : {}),
+          ...(item.transport ? { transport: item.transport } : {}),
+        });
+        payloadItems.push(item);
+      }
+    }
+
+    if (payloadItems.length === 0) return { addedCount: 0, totalCount: 0 };
+
+    const nextModels = [
+      ...prevModels.map((entry, idx) => updatedMap.get(idx) || entry),
+      ...newEntries,
+    ];
+    const importedIds = new Set(payloadItems.map((entry) => entry.id));
+    const shouldClearDeleted =
+      providerAliasOverride === providerStorageAlias &&
+      (prevDeleted.includes("*") || prevDeleted.some((id) => importedIds.has(id)));
+    const nextDeleted = shouldClearDeleted
+      ? prevDeleted.filter((id) => id !== "*" && !importedIds.has(id))
+      : prevDeleted;
+
+    setCustomModels(nextModels);
+    setCached("/api/models/custom", { models: nextModels });
+    if (shouldClearDeleted) {
+      setDeletedModelIds(nextDeleted);
+      setCached(deletedCacheKey, { ids: nextDeleted });
+    }
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
+
+    try {
+      const res = await fetch("/api/models/custom", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerAlias: providerAliasOverride, models: payloadItems }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to add custom models");
+      }
+      return { addedCount: newEntries.length, totalCount: payloadItems.length };
+    } catch (error) {
+      console.log("Error adding custom models:", error);
+      setCustomModels(prevModels);
+      setCached("/api/models/custom", { models: prevModels });
+      if (shouldClearDeleted) {
+        setDeletedModelIds(prevDeleted);
+        setCached(deletedCacheKey, { ids: prevDeleted });
+      }
+      notify.error(error?.message || "Failed to add custom models");
+      throw error;
+    }
+  };
+
   const handleDeleteCustomModel = async (modelId, type = "llm", providerAliasOverride = providerStorageAlias) => {
     const prevModels = customModels;
     const prevDeleted = deletedModelIds;
@@ -1060,30 +1187,28 @@ export default function ProviderDetailPage() {
       }
 
       if (providerId === "qoder" || providerId === "qoder-cn") {
+        const batchItems = [];
+        const seenIds = new Set();
         for (const model of models) {
           const id = model.id?.replace(/^(qoder-cn|qoder)\//, "");
-          if (!id) continue;
-          const saved = await fetch("/api/models/custom", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ providerAlias: providerStorageAlias, id, type: "llm", name: model.name || id }),
-          });
-          if (!saved.ok) {
-            const error = await saved.json();
-            throw new Error(error.error || "Failed to save model");
-          }
+          if (!id || seenIds.has(id)) continue;
+          seenIds.add(id);
+          batchItems.push({ id, type: "llm", name: model.name || id });
+        }
+        if (batchItems.length > 0) {
+          await handleAddCustomModelsBatch(batchItems, providerStorageAlias, { allowUpdateExisting: true });
         }
         await fetchCustomModels();
         window.dispatchEvent(new CustomEvent("customModelChanged"));
-        alert(translate("Successfully updated") + ` ${models.length} ` + translate("models"));
+        alert(translate("Successfully updated") + ` ${batchItems.length} ` + translate("models"));
         return;
       }
 
-      let importedCount = 0;
+      const batchItems = [];
       for (const model of models) {
         const modelId = model.id || model.name;
         if (!modelId) continue;
-        
+
         // Qoder model ID format may be "qoder/auto", "qoder-cn/auto" or "auto",
         // need to remove the provider prefix before storing.
         const cleanModelId = modelId.replace(/^(qoder-cn|qoder)\//, "");
@@ -1093,10 +1218,10 @@ export default function ProviderDetailPage() {
         if (alreadyExists) {
           continue;
         }
-
-        await handleAddCustomModel(cleanModelId, "llm", providerStorageAlias);
-        importedCount += 1;
+        batchItems.push({ id: cleanModelId, type: "llm" });
       }
+
+      const { addedCount: importedCount } = await handleAddCustomModelsBatch(batchItems, providerStorageAlias);
       
       if (importedCount === 0) {
         alert(translate("All models already exist, no new models added"));
@@ -1132,7 +1257,7 @@ export default function ProviderDetailPage() {
         alert(translate("No models returned"));
         return;
       }
-      let importedCount = 0;
+      const batchItems = [];
       for (const model of models) {
         const modelId = model.id || model.name;
         if (!modelId) continue;
@@ -1142,9 +1267,9 @@ export default function ProviderDetailPage() {
         if (alreadyExists) {
           continue;
         }
-        await handleAddCustomModel(modelId, "llm", providerStorageAlias);
-        importedCount += 1;
+        batchItems.push({ id: modelId, type: "llm" });
       }
+      const { addedCount: importedCount } = await handleAddCustomModelsBatch(batchItems, providerStorageAlias);
       if (importedCount === 0) {
         alert(translate("All models already exist, no new models added"));
       } else {
@@ -1729,6 +1854,7 @@ export default function ProviderDetailPage() {
           onSetAlias={handleSetAlias}
           onDeleteAlias={handleDeleteAlias}
           onAddCustomModel={(modelId) => handleAddCustomModel(modelId, "llm", providerStorageAlias)}
+          onAddCustomModelsBatch={(items) => handleAddCustomModelsBatch(items, providerStorageAlias)}
           onDeleteCustomModel={(modelId) => handleDeleteCustomModel(modelId, "llm", providerStorageAlias)}
           disabledModelIds={disabledModelIds}
           onEnableModel={handleEnableModel}

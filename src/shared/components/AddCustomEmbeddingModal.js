@@ -22,18 +22,23 @@ export default function AddCustomEmbeddingModal({ isOpen, onClose, onCreated, on
 
   useEffect(() => {
     if (!isOpen) return;
-    setValidationResult(null);
-    setCheckKey("");
-    setCheckModelId("");
-    if (isEdit) {
-      setFormData({
-        name: node.name || "",
-        prefix: node.prefix || "",
-        baseUrl: node.baseUrl || DEFAULT_BASE_URL,
-      });
-    } else {
-      setFormData({ name: "", prefix: "", baseUrl: DEFAULT_BASE_URL });
-    }
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setValidationResult(null);
+      setCheckKey("");
+      setCheckModelId("");
+      if (isEdit) {
+        setFormData({
+          name: node.name || "",
+          prefix: node.prefix || "",
+          baseUrl: node.baseUrl || DEFAULT_BASE_URL,
+        });
+      } else {
+        setFormData({ name: "", prefix: "", baseUrl: DEFAULT_BASE_URL });
+      }
+    });
+    return () => { cancelled = true; };
   }, [isOpen, isEdit, node]);
 
   const handleSubmit = async () => {
@@ -42,10 +47,18 @@ export default function AddCustomEmbeddingModal({ isOpen, onClose, onCreated, on
     try {
       const url = isEdit ? `/api/provider-nodes/${node.id}` : "/api/provider-nodes";
       const method = isEdit ? "PUT" : "POST";
+      const shouldSaveInitialKey = !isEdit && validationResult?.valid === true && !!checkKey.trim();
       const payload = {
         name: formData.name,
         prefix: formData.prefix,
         baseUrl: formData.baseUrl,
+        ...(shouldSaveInitialKey
+          ? {
+              initialApiKey: checkKey.trim(),
+              initialTestStatus: "active",
+              ...(checkModelId.trim() ? { initialDefaultModel: checkModelId.trim() } : {}),
+            }
+          : {}),
       };
       if (!isEdit) payload.type = "custom-embedding";
 
@@ -57,7 +70,7 @@ export default function AddCustomEmbeddingModal({ isOpen, onClose, onCreated, on
       const data = await res.json();
       if (res.ok) {
         if (isEdit) onSaved?.(data.node);
-        else onCreated?.(data.node);
+        else onCreated?.(data.node, data.connection || null);
       }
     } catch (error) {
       console.log("Error saving custom embedding node:", error);
@@ -96,6 +109,11 @@ export default function AddCustomEmbeddingModal({ isOpen, onClose, onCreated, on
         <>
           <Badge variant="success">Valid</Badge>
           {dimensions && <span className="text-sm text-text-muted">{dimensions} dims</span>}
+          {!isEdit && (
+            <span className="text-xs text-emerald-600 dark:text-emerald-400">
+              Will be saved as API key #1
+            </span>
+          )}
         </>
       );
     }
@@ -127,27 +145,38 @@ export default function AddCustomEmbeddingModal({ isOpen, onClose, onCreated, on
         <Input
           label="Base URL"
           value={formData.baseUrl}
-          onChange={(e) => setFormData({ ...formData, baseUrl: e.target.value })}
+          onChange={(e) => {
+            setFormData({ ...formData, baseUrl: e.target.value });
+            setValidationResult(null);
+          }}
           placeholder="https://api.voyageai.com/v1"
           hint="Most embedding APIs are OpenAI-compatible: Voyage, Cohere, Jina, Mistral, Together..."
         />
         <Input
-          label="API Key (for Check)"
+          label={isEdit ? "API Key (for Check)" : "API Key"}
           type="password"
           value={checkKey}
-          onChange={(e) => setCheckKey(e.target.value)}
+          onChange={(e) => {
+            setCheckKey(e.target.value);
+            setValidationResult(null);
+          }}
+          hint={
+            !isEdit
+              ? "Optional. If checked and valid, this key will automatically be saved as API key #1 when you click Create."
+              : undefined
+          }
         />
         <Input
-          label="Model ID (for Check)"
+          label="Model ID (optional)"
           value={checkModelId}
           onChange={(e) => setCheckModelId(e.target.value)}
           placeholder="e.g. voyage-3, embed-english-v3.0, text-embedding-3-small"
-          hint="Required for validation. Will send a test embeddings request."
+          hint="Optional. Leave blank to validate via /models, or enter a model ID to test /embeddings directly."
         />
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Button
             onClick={handleValidate}
-            disabled={!checkKey || !checkModelId.trim() || validating || !formData.baseUrl.trim()}
+            disabled={!checkKey || validating || !formData.baseUrl.trim()}
             variant="secondary"
           >
             {validating ? "Checking..." : "Check"}

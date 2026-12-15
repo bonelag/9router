@@ -150,8 +150,8 @@ export default function DashboardLayout({ children }) {
       {/* Main content */}
       <main className="flex flex-col flex-1 h-full min-h-0 min-w-0 overflow-clip relative isolate p-3">
         <Header onMenuClick={handleOpenSidebar} />
-        <div ref={scrollRegionRef} className={`lg-scroll-region flex-1 overflow-y-auto custom-scrollbar ${pathname === "/dashboard/basic-chat" ? "" : "px-2 pb-8 pt-4 lg:px-4 lg:pt-5"} ${pathname === "/dashboard/basic-chat" ? "flex flex-col overflow-hidden" : ""}`}>
-          <div className={`${pathname === "/dashboard/basic-chat" ? "flex-1 w-full h-full flex flex-col" : "max-w-7xl mx-auto"}`}>{children}</div>
+        <div ref={scrollRegionRef} className={`lg-scroll-region flex-1 custom-scrollbar ${pathname === "/dashboard/basic-chat" ? "flex flex-col overflow-hidden px-2 pb-3 pt-3 lg:px-4 lg:pt-4" : "overflow-y-auto px-2 pb-8 pt-4 lg:px-4 lg:pt-5"}`}>
+          <div className={`${pathname === "/dashboard/basic-chat" ? "max-w-7xl mx-auto flex-1 w-full h-full min-h-0 flex flex-col" : "max-w-7xl mx-auto"}`}>{children}</div>
         </div>
       </main>
     </div>

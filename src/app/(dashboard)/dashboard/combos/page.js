@@ -7,6 +7,7 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities";
 import { restrictToVerticalAxis, restrictToParentElement } from "@dnd-kit/modifiers";
 import { Card, Button, Modal, Input, CardSkeleton, ModelSelectModal, ConfirmModal, CapacityBadges, Select, Toggle, Badge, SmartPolicyModal } from "@/shared/components";
+import HorizontalScrollArea from "@/shared/components/HorizontalScrollArea";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
@@ -1071,7 +1072,7 @@ function CapacityAdapterCap({ cap, entry, onChange, activeProviders, getCaps }) 
           {translate("No models in pool (will fallback to")} {DEFAULT_FALLBACK_MODEL})
         </div>
       ) : (
-        <div className="mt-3 overflow-hidden rounded-lg border border-border/50">
+        <HorizontalScrollArea className="mt-3 overflow-clip rounded-lg border border-border/50">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border/40 bg-black/[0.02] text-text-muted dark:bg-white/[0.02]">
@@ -1147,7 +1148,7 @@ function CapacityAdapterCap({ cap, entry, onChange, activeProviders, getCaps }) 
               ))}
             </tbody>
           </table>
-        </div>
+        </HorizontalScrollArea>
       )}
 
       {showModelSelect && (

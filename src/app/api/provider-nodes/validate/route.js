@@ -82,11 +82,30 @@ export async function POST(request) {
       }
     }
 
-    // Custom Embedding Validation - test POST /embeddings directly
+    // Custom Embedding Validation - test /embeddings when modelId provided, otherwise probe /models
     if (type === "custom-embedding") {
-      const normalizedBase = baseUrl.trim().replace(/\/$/, "");
+      let normalizedBase = baseUrl.trim().replace(/\/$/, "");
+      if (normalizedBase.endsWith("/embeddings")) {
+        normalizedBase = normalizedBase.slice(0, -"/embeddings".length);
+      }
       if (!modelId?.trim()) {
-        return NextResponse.json({ valid: false, error: "Model ID required for embedding validation" });
+        const modelsRes = await fetchWithTimeout(`${normalizedBase}/models`, {
+          headers: { "Authorization": `Bearer ${apiKey}` },
+          ...hdrOpts,
+        });
+        if (modelsRes.ok) {
+          return NextResponse.json({ valid: true, method: "models" });
+        }
+        if (modelsRes.status === 401 || modelsRes.status === 403) {
+          return NextResponse.json({ valid: false, error: "API key unauthorized" });
+        }
+        if (modelsRes.status === 404) {
+          return NextResponse.json({
+            valid: false,
+            error: "/models endpoint not found - try entering a Model ID to validate via /embeddings",
+          });
+        }
+        return NextResponse.json({ valid: false, error: getModelsErrorMessage(modelsRes.status) });
       }
       const embedRes = await fetchWithTimeout(`${normalizedBase}/embeddings`, {
         method: "POST",

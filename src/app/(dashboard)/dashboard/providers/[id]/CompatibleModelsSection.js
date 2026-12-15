@@ -120,6 +120,7 @@ export default function CompatibleModelsSection({
   onCopy,
   onDeleteAlias,
   onAddCustomModel,
+  onAddCustomModelsBatch,
   onDeleteCustomModel,
   disabledModelIds = [],
   onEnableModel,
@@ -221,16 +222,29 @@ export default function CompatibleModelsSection({
         alert("No models returned from /models.");
         return;
       }
-      let importedCount = 0;
+      const existingIds = new Set(allModels.map((entry) => entry.id));
+      const seenIds = new Set();
+      const newModels = [];
       for (const model of models) {
         const modelId = model.id || model.name || model.model;
-        if (!modelId) continue;
-        if (allModels.some((entry) => entry.id === modelId)) continue;
-        await onAddCustomModel(modelId);
-        importedCount += 1;
+        if (!modelId || existingIds.has(modelId) || seenIds.has(modelId)) continue;
+        seenIds.add(modelId);
+        newModels.push({
+          id: modelId,
+          name: model.name || model.displayName || modelId,
+          type: "llm",
+        });
       }
-      if (importedCount === 0) {
+      if (newModels.length === 0) {
         alert("No new models were added.");
+        return;
+      }
+      if (onAddCustomModelsBatch) {
+        await onAddCustomModelsBatch(newModels);
+      } else {
+        for (const item of newModels) {
+          await onAddCustomModel(item.id);
+        }
       }
     } catch (error) {
       console.log("Error importing models:", error);
@@ -392,6 +406,7 @@ CompatibleModelsSection.propTypes = {
   onCopy: PropTypes.func.isRequired,
   onDeleteAlias: PropTypes.func.isRequired,
   onAddCustomModel: PropTypes.func.isRequired,
+  onAddCustomModelsBatch: PropTypes.func,
   onDeleteCustomModel: PropTypes.func.isRequired,
   disabledModelIds: PropTypes.arrayOf(PropTypes.string),
   onEnableModel: PropTypes.func,

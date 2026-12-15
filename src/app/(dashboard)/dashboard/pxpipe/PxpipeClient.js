@@ -11,6 +11,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { Card, Button } from "@/shared/components";
+import HorizontalScrollArea from "@/shared/components/HorizontalScrollArea";
 
 const fmtTokens = (n) => {
   if (n >= 1000000) return `${(n / 1000000).toFixed(2)}M`;
@@ -215,10 +216,10 @@ export default function PxpipeClient() {
         )}
       </Card>
 
-      <Card className="p-4">
+      <Card className="p-4 overflow-clip">
         <h3 className="font-medium mb-3">History</h3>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+        <HorizontalScrollArea>
+          <table className="w-full min-w-[640px] text-sm">
             <thead>
               <tr className="text-left text-xs text-text-muted border-b border-border">
                 <th className="py-2 pr-3">Time</th>
@@ -278,7 +279,7 @@ export default function PxpipeClient() {
               )}
             </tbody>
           </table>
-        </div>
+        </HorizontalScrollArea>
       </Card>
 
       <Card className="p-4" id="logs">

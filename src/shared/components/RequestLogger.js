@@ -53,7 +53,7 @@ export default function RequestLogger() {
       </div>
 
       <Card className="overflow-hidden bg-surface-2">
-        <div className="p-0 overflow-x-auto max-h-[600px] overflow-y-auto font-mono text-xs">
+        <div className="p-0 overflow-x-auto max-h-[min(600px,calc(100dvh-240px))] overflow-y-auto custom-scrollbar font-mono text-xs">
           {loading && logs.length === 0 ? (
             <div className="p-8 text-center text-text-muted">Loading logs...</div>
           ) : logs.length === 0 ? (

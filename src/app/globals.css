@@ -243,6 +243,7 @@ input, textarea {
 /* Scrollbar (custom-scrollbar utility kept for compat) */
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
 }
 .custom-scrollbar::-webkit-scrollbar-track {
   background: transparent;
@@ -271,6 +272,42 @@ input, textarea {
 }
 .dark .scroll-thin-x::-webkit-scrollbar-thumb {
   background: rgba(229, 106, 74, 0.55);
+}
+
+/* Integrated horizontal scrollbar rail utilities */
+.hscroll-hide-bar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.hscroll-hide-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.hscroll-rail {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(15, 23, 42, 0.24) transparent;
+}
+.dark .hscroll-rail {
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+.hscroll-rail::-webkit-scrollbar {
+  height: 10px;
+}
+.hscroll-rail::-webkit-scrollbar-track {
+  background: transparent;
+}
+.hscroll-rail::-webkit-scrollbar-thumb {
+  background-color: rgba(15, 23, 42, 0.24);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.dark .hscroll-rail::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.24);
+}
+.hscroll-rail::-webkit-scrollbar-thumb:hover,
+.hscroll-rail::-webkit-scrollbar-thumb:active {
+  background-color: var(--color-primary);
 }
 
 /* Global thin mac-like scrollbars (overrides clunky Windows/Linux default) */
@@ -1162,8 +1199,8 @@ body {
    win, so intentionally custom fields keep their own styling. */
 @layer components {
   .lg-stage :where(
-    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]),
-    textarea,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not(.bg-transparent),
+    textarea:not(.bg-transparent),
     select
   ) {
     background-color: var(--lg-inset-bg);
@@ -1172,8 +1209,8 @@ body {
     transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
   }
   .lg-stage :where(
-    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]),
-    textarea,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not(.bg-transparent),
+    textarea:not(.bg-transparent),
     select
   ):focus {
     outline: none;
@@ -1182,8 +1219,8 @@ body {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
   }
   .dark .lg-stage :where(
-    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]),
-    textarea,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]):not(.bg-transparent),
+    textarea:not(.bg-transparent),
     select
   ):focus {
     background-color: rgba(255, 255, 255, 0.08);

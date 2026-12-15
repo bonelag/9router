@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from "rea
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
 import Badge from "@/shared/components/Badge";
+import HorizontalScrollArea from "@/shared/components/HorizontalScrollArea";
 
 const fmt = (n) => new Intl.NumberFormat().format(n || 0);
 const fmtCost = (n) => `$${(n || 0).toFixed(2)}`;
@@ -181,14 +182,14 @@ export default function UsageTable({
   }, [columns, valueColumns]);
 
   return (
-    <Card className="overflow-hidden">
+    <Card className="overflow-clip">
       {title ? (
         <div className="border-b border-border-subtle bg-surface-2/30 px-4 py-3 backdrop-blur-md">
           <h3 className="font-semibold">{title}</h3>
         </div>
       ) : null}
-      <div className="overflow-x-auto">
-        <table className="w-full table-fixed text-left text-sm tabular-nums [&_td]:truncate [&_th]:overflow-hidden">
+      <HorizontalScrollArea>
+        <table className="w-full min-w-[780px] table-fixed text-left text-sm tabular-nums [&_td]:truncate [&_th]:overflow-hidden">
           <colgroup>
             {colWidths.map((width, index) => (
               <col key={index} style={{ width: `${width}%` }} />
@@ -285,7 +286,7 @@ export default function UsageTable({
             )}
           </tbody>
         </table>
-      </div>
+      </HorizontalScrollArea>
     </Card>
   );
 }

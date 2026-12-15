@@ -6,6 +6,7 @@ import ProviderIcon from "@/shared/components/ProviderIcon";
 import QuotaTable from "./QuotaTable";
 import Toggle from "@/shared/components/Toggle";
 import Tooltip from "@/shared/components/Tooltip";
+import HorizontalScrollArea from "@/shared/components/HorizontalScrollArea";
 import { useDialogBehavior } from "@/shared/components/Modal";
 import {
   parseQuotaData,
@@ -1658,7 +1659,7 @@ export default function ProviderLimits() {
                     <span>{resetCreditsState.data.availableCount ?? 0} reset{resetCreditsState.data.availableCount === 1 ? "" : "s"} left</span>
                     <span>Weekly reset day: {formatCreditDate(resetCreditsState.data.weeklyResetsAt)}</span>
                   </div>
-                  <div className="overflow-x-auto rounded-xl border border-black/10 dark:border-white/10">
+                  <HorizontalScrollArea className="overflow-clip rounded-xl border border-black/10 dark:border-white/10">
                     <table className="w-full min-w-[560px] text-left text-sm">
                       <thead className="bg-black/[0.03] text-xs uppercase tracking-wide text-text-muted dark:bg-white/[0.04]">
                         <tr>
@@ -1686,7 +1687,7 @@ export default function ProviderLimits() {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </HorizontalScrollArea>
                 </div>
               ) : resetCreditsState.data?.credits?.length ? (
                 <div className="space-y-3">
@@ -1694,7 +1695,7 @@ export default function ProviderLimits() {
                     <span>{resetCreditsState.data.credits.length} reset credit{resetCreditsState.data.credits.length === 1 ? "" : "s"}</span>
                     <span>{resetCreditsState.data.availableCount ?? 0} available</span>
                   </div>
-                  <div className="overflow-x-auto rounded-xl border border-black/10 dark:border-white/10">
+                  <HorizontalScrollArea className="overflow-clip rounded-xl border border-black/10 dark:border-white/10">
                     <table className="w-full min-w-[560px] text-left text-sm">
                       <thead className="bg-black/[0.03] text-xs uppercase tracking-wide text-text-muted dark:bg-white/[0.04]">
                         <tr>
@@ -1719,7 +1720,7 @@ export default function ProviderLimits() {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </HorizontalScrollArea>
                 </div>
               ) : (
                 <div className="rounded-xl border border-border bg-surface-2 px-3 py-8 text-center text-sm text-text-muted">

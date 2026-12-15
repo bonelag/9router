@@ -44,7 +44,7 @@ export {
 // Aliases (model + custom + mitm)
 export {
   getModelAliases, setModelAlias, deleteModelAlias,
-  getCustomModels, addCustomModel, deleteCustomModel, deleteCustomModelsForProvider,
+  getCustomModels, addCustomModel, addCustomModelsBatch, deleteCustomModel, deleteCustomModelsBatch, deleteCustomModelsForProvider,
   getMitmAlias, setMitmAliasAll,
 } from "./repos/aliasRepo.js";
 

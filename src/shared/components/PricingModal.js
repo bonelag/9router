@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { getDefaultPricing, formatCost } from "open-sse/providers/pricing.js";
 import { useDialogBehavior } from "./Modal";
+import HorizontalScrollArea from "@/shared/components/HorizontalScrollArea";
 
 export default function PricingModal({ isOpen, onClose, onSave }) {
   const [pricingData, setPricingData] = useState({});
@@ -139,12 +140,12 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
               {allProviders.map(provider => {
                 const models = Object.keys(pricingData[provider]).sort();
                 return (
-                  <div key={provider} className="border border-border rounded-lg overflow-hidden">
+                  <div key={provider} className="border border-border rounded-lg overflow-clip">
                     <div className="bg-surface-2 px-4 py-2 font-semibold text-sm">
                       {provider.toUpperCase()}
                     </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
+                    <HorizontalScrollArea>
+                      <table className="w-full min-w-[620px] text-sm">
                         <thead className="bg-surface-2 text-text-muted uppercase text-xs">
                           <tr>
                             <th className="px-3 py-2 text-left">Model</th>
@@ -176,7 +177,7 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
                           ))}
                         </tbody>
                       </table>
-                    </div>
+                    </HorizontalScrollArea>
                   </div>
                 );
               })}

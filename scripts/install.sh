@@ -12,6 +12,16 @@ die() {
   exit 1
 }
 
+existing_parent_dir() {
+  dir=$1
+  while [ -n "$dir" ] && [ ! -e "$dir" ]; do
+    parent=$(dirname "$dir")
+    [ "$parent" = "$dir" ] && break
+    dir=$parent
+  done
+  printf '%s\n' "$dir"
+}
+
 is_9router_path() {
   candidate=$1
   [ -n "$candidate" ] || return 1
@@ -31,10 +41,12 @@ find_9router_path() {
     return
   fi
 
-  npm_root=$(npm root -g 2>/dev/null || true)
-  if [ -n "$npm_root" ] && is_9router_path "$npm_root/9router"; then
-    (cd "$npm_root/9router" && pwd -P)
-    return
+  if command -v npm >/dev/null 2>&1; then
+    npm_root=$(npm root -g 2>/dev/null || true)
+    if [ -n "$npm_root" ] && is_9router_path "$npm_root/9router"; then
+      (cd "$npm_root/9router" && pwd -P)
+      return
+    fi
   fi
 
   command_path=$(command -v 9router 2>/dev/null || true)
@@ -65,7 +77,8 @@ find_9router_path() {
   for candidate in \
     "/usr/local/lib/node_modules/9router" \
     "/usr/lib/node_modules/9router" \
-    "$HOME/.npm-global/lib/node_modules/9router"
+    "$HOME/.npm-global/lib/node_modules/9router" \
+    "$HOME/.local/share/9router"
   do
     if is_9router_path "$candidate"; then
       (cd "$candidate" && pwd -P)
@@ -78,8 +91,6 @@ find_9router_path() {
 
 command -v node >/dev/null 2>&1 ||
   die "Node.js was not found. Install Node.js 20.9 or newer first."
-command -v npm >/dev/null 2>&1 ||
-  die "npm was not found. Install Node.js with npm first."
 command -v curl >/dev/null 2>&1 ||
   die "curl is required."
 command -v unzip >/dev/null 2>&1 ||
@@ -97,23 +108,78 @@ case "$REPOSITORY" in
   *) die "Invalid NINEROUTER_REPO: $REPOSITORY" ;;
 esac
 
-TARGET=$(find_9router_path) ||
-  die "Could not find 9Router. Set NINEROUTER_HOME to the directory containing cli.js."
+INSTALL_MODE="update"
+BIN_DIR=""
+if TARGET=$(find_9router_path); then
+  INSTALL_MODE="update"
+  if ! command -v 9router >/dev/null 2>&1; then
+    if command -v npm >/dev/null 2>&1; then
+      npm_prefix=$(npm prefix -g 2>/dev/null || true)
+      if [ -n "$npm_prefix" ]; then
+        BIN_DIR="$npm_prefix/bin"
+      fi
+    fi
+    [ -n "$BIN_DIR" ] || BIN_DIR="$HOME/.local/bin"
+  fi
+else
+  INSTALL_MODE="fresh"
+  if [ -n "${NINEROUTER_HOME:-}" ]; then
+    TARGET=$NINEROUTER_HOME
+    if command -v npm >/dev/null 2>&1; then
+      npm_prefix=$(npm prefix -g 2>/dev/null || true)
+      if [ -n "$npm_prefix" ] && { [ -w "$(existing_parent_dir "$npm_prefix/bin")" ] || command -v sudo >/dev/null 2>&1; }; then
+        BIN_DIR="$npm_prefix/bin"
+      fi
+    fi
+    [ -n "$BIN_DIR" ] || BIN_DIR="$HOME/.local/bin"
+  else
+    npm_root=""
+    npm_prefix=""
+    if command -v npm >/dev/null 2>&1; then
+      npm_root=$(npm root -g 2>/dev/null || true)
+      npm_prefix=$(npm prefix -g 2>/dev/null || true)
+    fi
+    if [ -n "$npm_root" ] && [ -n "$npm_prefix" ] && {
+      { [ -w "$(existing_parent_dir "$npm_root")" ] && [ -w "$(existing_parent_dir "$npm_prefix/bin")" ]; } ||
+      command -v sudo >/dev/null 2>&1
+    }; then
+      TARGET="$npm_root/9router"
+      BIN_DIR="$npm_prefix/bin"
+    else
+      TARGET="$HOME/.local/share/9router"
+      BIN_DIR="$HOME/.local/bin"
+    fi
+  fi
+fi
 
 case "$TARGET" in
-  ""|"/"|"/usr"|"/usr/local"|"$HOME")
-    die "Refusing to replace unsafe target path: $TARGET"
+  ""|"/"|"/usr"|"/usr/local"|"$HOME"|"$HOME/.local"|"$HOME/.local/share")
+    die "Refusing to use unsafe target path: $TARGET"
     ;;
 esac
 
 SUDO=""
-if [ ! -w "$TARGET" ] || [ ! -w "$(dirname "$TARGET")" ]; then
+TARGET_PARENT=$(existing_parent_dir "$TARGET")
+NEED_SUDO=0
+if [ "$INSTALL_MODE" = "update" ] && { [ ! -w "$TARGET" ] || [ ! -w "$(dirname "$TARGET")" ]; }; then
+  NEED_SUDO=1
+elif [ "$INSTALL_MODE" = "fresh" ] && [ ! -w "$TARGET_PARENT" ]; then
+  NEED_SUDO=1
+fi
+if [ -n "$BIN_DIR" ] && [ ! -w "$(existing_parent_dir "$BIN_DIR")" ]; then
+  NEED_SUDO=1
+fi
+if [ "$NEED_SUDO" -eq 1 ]; then
   command -v sudo >/dev/null 2>&1 ||
-    die "The installation is not writable and sudo is unavailable: $TARGET"
+    die "The target path is not writable and sudo is unavailable: $TARGET"
   SUDO="sudo"
 fi
 
-step "Current installation: $TARGET"
+if [ "$INSTALL_MODE" = "fresh" ]; then
+  step "Mode: Fresh standalone install ($TARGET)"
+else
+  step "Mode: Overwrite existing installation ($TARGET)"
+fi
 step "Checking latest release from $REPOSITORY"
 
 RELEASE_JSON=$(curl -fsSL \
@@ -170,31 +236,59 @@ NEW_VERSION=$(node -e '
 ' "$PAYLOAD/package.json")
 step "Installing 9Router $NEW_VERSION"
 
-ps -eo pid=,args= 2>/dev/null |
-  while read -r pid command_line; do
-    case "$command_line" in
-      *"$TARGET/cli.js"*)
-        printf 'Stopping running 9Router process %s...\n' "$pid"
-        $SUDO kill "$pid" 2>/dev/null || true
+if [ "$INSTALL_MODE" = "update" ]; then
+  ps -eo pid=,args= 2>/dev/null |
+    while read -r pid command_line; do
+      case "$command_line" in
+        *"$TARGET/cli.js"*)
+          printf 'Stopping running 9Router process %s...\n' "$pid"
+          $SUDO kill "$pid" 2>/dev/null || true
+          ;;
+      esac
+    done
+
+  $SUDO cp -a "$TARGET/." "$BACKUP/"
+
+  if $SUDO rm -rf "$TARGET" &&
+     $SUDO mkdir -p "$TARGET" &&
+     $SUDO cp -a "$PAYLOAD/." "$TARGET/" &&
+     $SUDO chmod +x "$TARGET/cli.js" &&
+     node "$TARGET/cli.js" --version >/dev/null
+  then
+    if [ -n "$BIN_DIR" ]; then
+      $SUDO mkdir -p "$BIN_DIR"
+      $SUDO ln -sf "$TARGET/cli.js" "$BIN_DIR/9router"
+    fi
+    printf '\n\033[32m9Router %s installed successfully.\033[0m\n' "$NEW_VERSION"
+    printf 'Location: %s\n' "$TARGET"
+  else
+    printf '\033[33mUpdate failed; restoring the previous installation...\033[0m\n' >&2
+    $SUDO rm -rf "$TARGET"
+    $SUDO mkdir -p "$TARGET"
+    $SUDO cp -a "$BACKUP/." "$TARGET/"
+    $SUDO chmod +x "$TARGET/cli.js" 2>/dev/null || true
+    die "The previous installation was restored."
+  fi
+else
+  if $SUDO mkdir -p "$TARGET" "$BIN_DIR" &&
+     $SUDO cp -a "$PAYLOAD/." "$TARGET/" &&
+     $SUDO chmod +x "$TARGET/cli.js" &&
+     $SUDO ln -sf "$TARGET/cli.js" "$BIN_DIR/9router" &&
+     node "$TARGET/cli.js" --version >/dev/null
+  then
+    printf '\n\033[32m9Router %s installed successfully.\033[0m\n' "$NEW_VERSION"
+    printf 'Location: %s\n' "$TARGET"
+    case ":${PATH:-}:" in
+      *":$BIN_DIR:"*)
+        printf "Run '9router' to start.\n"
+        ;;
+      *)
+        printf '\033[33mAdd %s to your PATH, then run \0479router\047:\033[0m\n' "$BIN_DIR"
+        printf '  export PATH="%s:$PATH"\n' "$BIN_DIR"
         ;;
     esac
-  done
-
-$SUDO cp -a "$TARGET/." "$BACKUP/"
-
-if $SUDO rm -rf "$TARGET" &&
-   $SUDO mkdir -p "$TARGET" &&
-   $SUDO cp -a "$PAYLOAD/." "$TARGET/" &&
-   $SUDO chmod +x "$TARGET/cli.js" &&
-   node "$TARGET/cli.js" --version >/dev/null
-then
-  printf '\n\033[32m9Router %s installed successfully.\033[0m\n' "$NEW_VERSION"
-  printf 'Location: %s\n' "$TARGET"
-else
-  printf '\033[33mUpdate failed; restoring the previous installation...\033[0m\n' >&2
-  $SUDO rm -rf "$TARGET"
-  $SUDO mkdir -p "$TARGET"
-  $SUDO cp -a "$BACKUP/." "$TARGET/"
-  $SUDO chmod +x "$TARGET/cli.js" 2>/dev/null || true
-  die "The previous installation was restored."
+  else
+    $SUDO rm -rf "$TARGET"
+    die "Fresh installation failed."
+  fi
 fi

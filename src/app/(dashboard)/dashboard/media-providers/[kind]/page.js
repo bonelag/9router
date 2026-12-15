@@ -275,8 +275,11 @@ export default function MediaProviderKindPage() {
         <AddCustomEmbeddingModal
           isOpen={showAddCustomEmbedding}
           onClose={() => setShowAddCustomEmbedding(false)}
-          onCreated={(node) => {
+          onCreated={(node, connection) => {
             setCustomNodes((prev) => [...prev, node]);
+            if (connection) {
+              setConnections((prev) => [...prev, connection]);
+            }
             setShowAddCustomEmbedding(false);
           }}
         />

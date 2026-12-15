@@ -531,6 +531,22 @@ export default function ProvidersPage() {
         return (a.name || "").localeCompare(b.name || "");
       }), [matchSearch, matchStatus, getProviderStats]);
 
+  const handleCompatibleNodeCreated = (node, connection, closeModal) => {
+    setProviderNodes((prev) => {
+      const next = [...prev, node];
+      setCached("/api/provider-nodes", (prevCache) => (prevCache ? { ...prevCache, nodes: next } : { nodes: next }));
+      return next;
+    });
+    if (connection) {
+      setConnections((prev) => {
+        const next = [...prev, connection];
+        setCached("/api/providers", (prevCache) => (prevCache ? { ...prevCache, connections: next } : { connections: next }));
+        return next;
+      });
+    }
+    closeModal();
+  };
+
   if (loading) {
     return (
       <div className="flex flex-col gap-8">
@@ -791,27 +807,17 @@ export default function ProvidersPage() {
         variant="openai"
         isOpen={showAddCompatibleModal}
         onClose={() => setShowAddCompatibleModal(false)}
-        onCreated={(node) => {
-          setProviderNodes((prev) => {
-            const next = [...prev, node];
-            setCached("/api/provider-nodes", (prevCache) => (prevCache ? { ...prevCache, nodes: next } : { nodes: next }));
-            return next;
-          });
-          setShowAddCompatibleModal(false);
-        }}
+        onCreated={(node, connection) =>
+          handleCompatibleNodeCreated(node, connection, () => setShowAddCompatibleModal(false))
+        }
       />
       <AddCompatibleModal
         variant="anthropic"
         isOpen={showAddAnthropicCompatibleModal}
         onClose={() => setShowAddAnthropicCompatibleModal(false)}
-        onCreated={(node) => {
-          setProviderNodes((prev) => {
-            const next = [...prev, node];
-            setCached("/api/provider-nodes", (prevCache) => (prevCache ? { ...prevCache, nodes: next } : { nodes: next }));
-            return next;
-          });
-          setShowAddAnthropicCompatibleModal(false);
-        }}
+        onCreated={(node, connection) =>
+          handleCompatibleNodeCreated(node, connection, () => setShowAddAnthropicCompatibleModal(false))
+        }
       />
 
       <Modal

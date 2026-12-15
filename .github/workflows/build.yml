@@ -265,7 +265,7 @@ jobs:
 
           ## ⚡ One-click install / update
 
-          The installer finds the current 9Router directory containing `cli.js`, downloads this release, validates it, and replaces the existing installation.
+          This single command automatically detects any existing 9Router installation: if found, it overwrites the program files cleanly while preserving user data; if not installed yet, it performs a fresh standalone installation (no prior npm install required).
 
           ### 🪟 Windows
 
@@ -279,7 +279,7 @@ jobs:
           curl -fsSL "https://github.com/__REPOSITORY__/releases/latest/download/install.sh" | NINEROUTER_REPO="__REPOSITORY__" sh
           ```
 
-          > Requires Node.js 20.9 or newer. The installer preserves user data and replaces only the installed 9Router program files.
+          > Requires Node.js 20.9 or newer. Preserves user data across updates and links the `9router` command automatically on fresh installs.
 
           ### ↩️ Restore the official npm version
 
