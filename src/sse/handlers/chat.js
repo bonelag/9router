@@ -32,6 +32,19 @@ import { resolveClaudeGatewayAlias } from "open-sse/utils/claudeGatewayAlias.js"
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { applyCodexModelMapping } from "@/lib/codexModelMapping.js";
+import { detectClientTool } from "open-sse/utils/clientDetector.js";
+import { CLAUDE_COMPACT_HEADER, CLAUDE_COMPACT_TRIGGERS, isValidClaudeCompactModel } from "@/shared/constants/cliTools.js";
+
+function getClaudeCompactModel({ headers, endpoint }, body) {
+  const model = headers?.[CLAUDE_COMPACT_HEADER];
+  if (!model || !isValidClaudeCompactModel(model)) return null;
+  if (!/^\/(?:api\/)?v1\/(?:v1\/)?messages\/?$/.test(endpoint)) return null;
+  if (detectClientTool(headers, body) !== "claude") return null;
+  if (!CLAUDE_COMPACT_TRIGGERS.includes(headers["x-claude-code-compaction"])) return null;
+  const requestClass = headers["x-claude-code-request-class"];
+  if (requestClass && requestClass !== "compaction") return null;
+  return model.trim();
+}
 
 /**
  * Handle chat completion request
@@ -61,11 +74,17 @@ export async function handleChat(request, clientRawRequest = null) {
   // The capability travels in the anthropic-beta header, forwarded as-is.
   // Non-Claude models discoverable by Claude Code carry a gateway alias (9r-claude-* / ocx-claude-*)
   // so Claude Code's native filter passes them; resolve back to the canonical model.
-  const { model: rawModelStr, contextMarker } = stripModelContextMarker(body.model);
-  let modelStr = resolveClaudeGatewayAlias(rawModelStr);
-  let effectiveContextMarker = contextMarker;
-  body.model = modelStr;
+  const { model: rawModelStr, contextMarker: originalMarker } = stripModelContextMarker(body.model);
+  const originalModel = resolveClaudeGatewayAlias(rawModelStr);
+  if (originalMarker || originalModel !== rawModelStr) body.model = originalModel;
 
+  const compactModel = getClaudeCompactModel(clientRawRequest, body);
+  // This per-client preference is private to the gateway, including on normal turns.
+  if (clientRawRequest.headers?.[CLAUDE_COMPACT_HEADER] !== undefined) {
+    const headers = { ...clientRawRequest.headers };
+    delete headers[CLAUDE_COMPACT_HEADER];
+    clientRawRequest = { ...clientRawRequest, headers };
+  }
   const session = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
   const sessionId = session?.sessionId || null;
 
@@ -95,25 +114,44 @@ export async function handleChat(request, clientRawRequest = null) {
     }
   }
 
-  if (!modelStr) {
+  if (!originalModel) {
     log.warn("CHAT", "Missing model");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
   }
 
-  const mappedModel = applyCodexModelMapping(modelStr, settings.codexModelMapping);
-  if (mappedModel && mappedModel !== modelStr) {
-    log.info("CHAT", `Codex model mapping applied: ${modelStr} -> ${mappedModel}`);
-    modelStr = mappedModel;
-    body.model = mappedModel;
+  let targetInitialModel = originalModel;
+  let effectiveContextMarker = originalMarker;
+  const mappedInitial = applyCodexModelMapping(targetInitialModel, settings.codexModelMapping);
+  if (mappedInitial && mappedInitial !== targetInitialModel) {
+    log.info("CHAT", `Codex model mapping applied: ${targetInitialModel} -> ${mappedInitial}`);
+    targetInitialModel = mappedInitial;
+    body.model = mappedInitial;
     effectiveContextMarker = null;
   }
 
-  // Per-key access control: a restricted key may call only its listed combos and
-  // models. Checked once on the requested target, before bypass, combo expansion
-  // and any credential lookup; an allowed combo grants the members it routes to.
+  // Per-key access control: both initial and compaction targets must be authorized
+  // before bypass, combo expansion or credential lookup.
   const keyAccess = await getKeyAccessContext(request);
-  const keyAccessDenied = await enforceKeyAccess(keyAccess, modelStr);
+  const keyAccessDenied = await enforceKeyAccess(keyAccess, targetInitialModel);
   if (keyAccessDenied) return keyAccessDenied;
+
+  let modelStr = targetInitialModel;
+  if (compactModel) {
+    const compactParsed = stripModelContextMarker(compactModel);
+    modelStr = resolveClaudeGatewayAlias(compactParsed.model);
+    effectiveContextMarker = compactParsed.contextMarker;
+    const mappedCompact = applyCodexModelMapping(modelStr, settings.codexModelMapping);
+    if (mappedCompact && mappedCompact !== modelStr) {
+      log.info("CHAT", `Codex model mapping applied: ${modelStr} -> ${mappedCompact}`);
+      modelStr = mappedCompact;
+      effectiveContextMarker = null;
+    }
+  }
+  if (modelStr !== targetInitialModel) {
+    const compactDenied = await enforceKeyAccess(keyAccess, modelStr);
+    if (compactDenied) return compactDenied;
+    body.model = modelStr;
+  }
 
   // Bypass naming/warmup requests before combo rotation to avoid wasting rotation slots
   const userAgent = request?.headers?.get("user-agent") || "";
@@ -342,6 +380,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
     // Use shared chatCore
     const chatSettings = await getSettings();
+    const { active, presets } = chatSettings.customPromptConfig || {};
+    const promptPreset = chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
@@ -364,7 +404,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       ponytailEnabled: !!chatSettings.ponytailEnabled,
       ponytailLevel: chatSettings.ponytailLevel || "full",
       customPromptEnabled: !!chatSettings.customPromptEnabled,
-      customPrompt: chatSettings.customPrompt || "",
+      customPrompt: promptPreset?.system ?? chatSettings.customPrompt ?? "",
+      customPromptPairs: promptPreset?.pairs,
       reaAllowEnabled: !!chatSettings.reaAllowEnabled,
       pxpipeEnabled: !!chatSettings.pxpipeEnabled,
       pxpipeMinChars: chatSettings.pxpipeMinChars,

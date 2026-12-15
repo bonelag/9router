@@ -19,7 +19,6 @@ async function loadTranslations(locale) {
     hasTranslationEntries = false;
     return;
   }
-
   if (localeTranslationsCache.has(locale)) {
     translationMap = localeTranslationsCache.get(locale);
     hasTranslationEntries = Object.keys(translationMap).length > 0;

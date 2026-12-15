@@ -4,7 +4,7 @@ import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { getDeletedModels } from "@/lib/deletedModelsDb";
 import { getModelOverrides } from "@/lib/modelOverridesDb";
 import { collectProviderKeys, isModelSuppressed } from "@/lib/modelVisibility";
-import { AI_MODELS } from "@/shared/constants/config";
+import { AI_MODELS } from "@/shared/constants/models";
 import { getProviderAlias, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";

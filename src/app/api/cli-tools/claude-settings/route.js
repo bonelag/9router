@@ -8,6 +8,33 @@ import os from "os";
 import { DEFAULT_PLUGINS } from "@/shared/constants/coworkPlugins";
 import { buildModelsList } from "@/app/api/v1/models/route.js";
 import { formatAnthropicModelList } from "@/app/api/v1/models/clientAdapters.js";
+import { claudeCompactConfig, isValidClaudeCompactModel, readCompactHeaders } from "@/shared/constants/cliTools";
+
+function setCompactModel(settings, model) {
+  const env = settings.env;
+  if (model) {
+    const { env: compactEnv, ...preferences } = claudeCompactConfig(model, settings);
+    Object.assign(env, compactEnv);
+    Object.assign(settings, preferences);
+    return;
+  }
+
+  const { model: current, other } = readCompactHeaders(env);
+  const previous = settings._9routerCompactRestore;
+  if (!current && !previous) return;
+  if (other) env.ANTHROPIC_CUSTOM_HEADERS = other;
+  else delete env.ANTHROPIC_CUSTOM_HEADERS;
+  if (!previous) return;
+  if (env.CLAUDE_CODE_GATEWAY_HINT_HEADERS === "1") {
+    if (typeof previous.hints === "string") env.CLAUDE_CODE_GATEWAY_HINT_HEADERS = previous.hints;
+    else delete env.CLAUDE_CODE_GATEWAY_HINT_HEADERS;
+  }
+  if (settings.precomputeCompactionEnabled === false) {
+    if (typeof previous.precompute === "boolean") settings.precomputeCompactionEnabled = previous.precompute;
+    else delete settings.precomputeCompactionEnabled;
+  }
+  delete settings._9routerCompactRestore;
+}
 
 // Exa MCP def — reuse from coworkPlugins (DRY).
 const EXA_PLUGIN = DEFAULT_PLUGINS.find((p) => p.name === "exa");
@@ -96,8 +123,9 @@ export async function GET() {
 
     return NextResponse.json({
       installed: true,
-      settings: settings,
-      has9Router: has9Router,
+      settings,
+      compactModel: readCompactHeaders(settings?.env).model,
+      has9Router,
       exaMcpEnabled: !!claudeJson?.mcpServers?.exa,
       settingsPath: getClaudeSettingsPath(),
     });
@@ -114,13 +142,13 @@ export async function GET() {
 export async function POST(request) {
   invalidateCliStatusesCache();
   try {
-    const { env, exaMcpEnabled, autoCompactWindow, gatewayModelDiscovery } = await request.json();
-    
-    if (!env || typeof env !== "object") {
-      return NextResponse.json(
-        { error: "Invalid env object" },
-        { status: 400 }
-      );
+    const { env, exaMcpEnabled, autoCompactWindow, gatewayModelDiscovery, compactModel } = await request.json();
+
+    if (!env || typeof env !== "object" || Array.isArray(env)) {
+      return NextResponse.json({ error: "Invalid env object" }, { status: 400 });
+    }
+    if (compactModel !== undefined && compactModel !== "" && !isValidClaudeCompactModel(compactModel)) {
+      return NextResponse.json({ error: "Invalid compact model" }, { status: 400 });
     }
 
     const settingsPath = getClaudeSettingsPath();
@@ -187,6 +215,7 @@ export async function POST(request) {
       }
     }
 
+    if (compactModel !== undefined) setCompactModel(newSettings, compactModel.trim());
     // Write new settings
     await fs.writeFile(settingsPath, JSON.stringify(newSettings, null, 2));
 
@@ -276,6 +305,7 @@ export async function DELETE() {
 
     // Remove specified env fields
     if (currentSettings.env) {
+      setCompactModel(currentSettings, "");
       RESET_ENV_KEYS.forEach((key) => {
         delete currentSettings.env[key];
       });
