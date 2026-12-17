@@ -28,19 +28,26 @@ vi.mock("@/lib/usageDb.js", () => ({
 
 const { handleChatCore } = await import("../../open-sse/handlers/chatCore.js");
 
-async function runOpenAIRequest({ modelOverride, reasoningEffort = "low" } = {}) {
+async function runOpenAIRequest({
+  model = "gpt-5.2",
+  provider = "openai",
+  modelOverride,
+  providerThinking,
+  reasoningEffort,
+} = {}) {
   const body = {
-    model: "gpt-5.2",
+    model,
     messages: [{ role: "user", content: "hi" }],
     stream: false,
-    reasoning_effort: reasoningEffort,
+    ...(reasoningEffort !== undefined ? { reasoning_effort: reasoningEffort } : {}),
   };
 
   await handleChatCore({
     body,
-    modelInfo: { provider: "openai", model: "gpt-5.2" },
+    modelInfo: { provider, model },
     modelOverride,
-    credentials: { accessToken: "test-token", providerSpecificData: {} },
+    providerThinking,
+    credentials: { accessToken: "test-token", apiKey: "test-key", providerSpecificData: { baseUrl: "https://api.example.com" } },
     log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn() },
     connectionId: "test-connection",
     rtkEnabled: false,
@@ -58,10 +65,10 @@ async function runOpenAIRequest({ modelOverride, reasoningEffort = "low" } = {})
   return executeMock.mock.calls.at(-1)[0].body;
 }
 
-describe("per-model effort override", () => {
+describe("effort precedence: client > model override > provider thinking", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    executeMock.mockResolvedValue({
+    executeMock.mockImplementation(async () => ({
       response: new Response(JSON.stringify({ choices: [] }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -69,22 +76,72 @@ describe("per-model effort override", () => {
       url: "https://api.openai.com/v1/chat/completions",
       headers: {},
       transformedBody: null,
+    }));
+  });
+
+  it("client reasoning_effort wins over both model override and provider thinking", async () => {
+    const low = await runOpenAIRequest({
+      reasoningEffort: "low",
+      modelOverride: { effort: "high" },
+      providerThinking: { mode: "max" },
     });
+    expect(low.reasoning_effort).toBe("low");
+
+    const none = await runOpenAIRequest({
+      reasoningEffort: "none",
+      modelOverride: { effort: "high" },
+      providerThinking: { mode: "max" },
+    });
+    expect(none.reasoning_effort).toBe("none");
   });
 
-  it("wins over the client's reasoning_effort", async () => {
-    const body = await runOpenAIRequest({ modelOverride: { effort: "high" } });
-    expect(body.reasoning_effort).toBe("high");
-  });
-
-  it("can disable thinking even when the client asked for reasoning", async () => {
-    const body = await runOpenAIRequest({ modelOverride: { effort: "none" } });
-    expect(body.reasoning_effort).toBe("none");
-  });
-
-  it("does not change the request when no override is configured", async () => {
-    const body = await runOpenAIRequest({ modelOverride: null });
+  it("client model suffix wins over both model override and provider thinking", async () => {
+    const body = await runOpenAIRequest({
+      model: "gpt-5.2(low)",
+      modelOverride: { effort: "high" },
+      providerThinking: { mode: "max" },
+    });
     expect(body.reasoning_effort).toBe("low");
+  });
+
+  it("per-model effort override wins over provider thinking when client omits effort", async () => {
+    const high = await runOpenAIRequest({
+      modelOverride: { effort: "high" },
+      providerThinking: { mode: "low" },
+    });
+    expect(high.reasoning_effort).toBe("high");
+
+    const none = await runOpenAIRequest({
+      modelOverride: { effort: "none" },
+      providerThinking: { mode: "high" },
+    });
+    expect(none.reasoning_effort).toBe("none");
+  });
+
+  it("provider-level thinking applies when both client and per-model effort are omitted", async () => {
+    const medium = await runOpenAIRequest({
+      modelOverride: null,
+      providerThinking: { mode: "medium" },
+    });
+    expect(medium.reasoning_effort).toBe("medium");
+
+    const off = await runOpenAIRequest({
+      modelOverride: null,
+      providerThinking: { mode: "off" },
+    });
+    expect(off.reasoning_effort).toBe("none");
+  });
+
+  it("keeps minimax-m4 reasoning_effort on openai-compatible nodes instead of collapsing to thinking.adaptive", async () => {
+    const body = await runOpenAIRequest({
+      model: "minimax-m4",
+      provider: "openai-compatible-chat-test",
+      reasoningEffort: "low",
+      modelOverride: { effort: "high" },
+      providerThinking: { mode: "max" },
+    });
+    expect(body.reasoning_effort).toBe("low");
+    expect(body.thinking).toBeUndefined();
   });
 });
 

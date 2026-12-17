@@ -160,7 +160,7 @@ export default function EditModelModal({
           onChange={(event) => setEffort(event.target.value === "__default__" ? "" : event.target.value)}
           placeholder="Default"
           options={[{ value: "__default__", label: "Default (client / model)" }, ...effortOptions]}
-          hint="Highest priority — overrides the request, model suffix and provider-level thinking config."
+          hint="Used when the client request omits effort — overrides the provider-level thinking config."
         />
 
         <div className="flex flex-col gap-2">
