@@ -17,5 +17,7 @@ export {
   getCustomModels, addCustomModel, addCustomModelsBatch, deleteCustomModel, deleteCustomModelsBatch, deleteCustomModelsForProvider,
   getMitmAlias, setMitmAliasAll,
   getPricing, getPricingForModel, updatePricing, resetPricing, resetAllPricing,
+  getCachedTranslationsBatch, setCachedTranslationsBatch, pruneExpiredTranslationCache,
+  getTranslationCacheStats, clearTranslationCache,
   exportDb, importDb,
 } from "@/lib/db/index.js";

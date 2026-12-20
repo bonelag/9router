@@ -29,6 +29,8 @@ import { updateProviderCredentials, checkAndRefreshToken } from "../services/tok
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { resolveClaudeGatewayAlias } from "open-sse/utils/claudeGatewayAlias.js";
+import { shouldTranslateUserMessages } from "open-sse/services/userMessageTranslator.js";
+import { getCachedTranslationsBatch, setCachedTranslationsBatch } from "@/lib/localDb";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { applyCodexModelMapping } from "@/lib/codexModelMapping.js";
@@ -383,6 +385,11 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     const { active, presets } = chatSettings.customPromptConfig || {};
     const promptPreset = chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
+    const translateUserMessagesEnabled = shouldTranslateUserMessages({
+      provider,
+      modelOverride,
+      translationSettings: chatSettings.userMessageTranslation,
+    });
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
       modelInfo: { provider, model },
@@ -416,6 +423,14 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       providerThinking,
       // Per-model config (effort override) applied inside chatCore
       modelOverride,
+      userMessageTranslation: translateUserMessagesEnabled
+        ? {
+            enabled: true,
+            settings: chatSettings.userMessageTranslation,
+            getCachedBatch: getCachedTranslationsBatch,
+            setCachedBatch: setCachedTranslationsBatch,
+          }
+        : null,
       // Per-provider user overrides (custom headers / connect timeout) from settings
       providerOverrides: (chatSettings.providerOverrides || {})[provider] || null,
       // Detect source format by endpoint + body

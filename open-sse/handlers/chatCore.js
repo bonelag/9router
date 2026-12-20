@@ -37,6 +37,7 @@ import { defaultClaudeToolType, shouldDefaultClaudeToolType } from "../translato
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { createResponsesHistoryContext, observeResponsesResponse } from "../services/responsesHistory.js";
 import { recoverResponsesUpstream } from "../services/responsesRecovery.js";
+import { translateRequestUserMessages } from "../services/userMessageTranslator.js";
 
 /**
  * Core chat handler - shared between SSE and Worker
@@ -125,7 +126,7 @@ function clonePromptTargets(body) {
   return copy;
 }
 
-export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, customPromptPairs, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, modelOverride, requestSignal }) {
+export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, customPromptPairs, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, modelOverride, userMessageTranslation, requestSignal }) {
   const { provider, model } = modelInfo;
   const requestStartTime = Date.now();
   // Stable per-session color so all lines of one CLI conversation share a tag
@@ -389,6 +390,26 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // RTK: compress tool_result content. Skipped when already done pre-translate.
   const rtkStats = preTranslateRtk || compressMessages(translatedBody, tokenSaverEnabled && rtkEnabled);
 
+  // User message translation (to English): runs before Headroom, CustomPrompt (preserves pairs),
+  // PXPIPE, and Claude cache anchoring so prefix cache breakpoints anchor to final English text.
+  let userTranslationStats = null;
+  if (userMessageTranslation?.enabled) {
+    try {
+      const trResult = await translateRequestUserMessages(translatedBody, {
+        settings: userMessageTranslation.settings,
+        conversationId: sessionSeed || connectionId || null,
+        getCachedBatch: userMessageTranslation.getCachedBatch,
+        setCachedBatch: userMessageTranslation.setCachedBatch,
+        fetchImpl: userMessageTranslation.fetchImpl,
+        translateImpl: userMessageTranslation.translateImpl,
+      });
+      if (trResult?.body) translatedBody = trResult.body;
+      userTranslationStats = trResult?.stats || null;
+    } catch (err) {
+      log?.warn?.("TRANSLATE", `User message translation failed (fail-open): ${err?.message || err}`);
+    }
+  }
+
   // Headroom: optional external proxy compression; fail open if proxy is absent.
   const headroomDiagnostics = {};
   const headroomStats = await compressWithHeadroom(translatedBody, { enabled: tokenSaverEnabled && headroomEnabled, url: headroomUrl, model: upstreamModel, format: finalFormat, compressUserMessages: headroomCompressUserMessages, timeoutMs: headroomTimeoutMs, diagnostics: headroomDiagnostics });
@@ -405,6 +426,19 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const xf = [];
 
   if (rtkStats?.hits?.length) xf.push(`RTK:${rtkStats.hits.length}`);
+
+  if (userTranslationStats?.applied) {
+    const trParts = [
+      `${userTranslationStats.cacheHits}hit`,
+      `${userTranslationStats.cacheMisses}new`,
+      userTranslationStats.engineUsed || null,
+      userTranslationStats.durationMs ? `${userTranslationStats.durationMs}ms` : null,
+    ].filter(Boolean);
+    xf.push(`TRANSLATE:${userTranslationStats.targetLang || "en"}(${trParts.join(",")})`);
+  }
+  if (userTranslationStats?.failedCount > 0) {
+    log?.warn?.("TRANSLATE", `${userTranslationStats.failedCount} user message segment(s) kept original (fail-open)`);
+  }
 
   // REA allow: strip built-in security-policy paragraphs, then inject REA guidance for every client.
   if (reaAllowEnabled && applyReaAllow(translatedBody, finalFormat)) {

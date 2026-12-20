@@ -1,5 +1,6 @@
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { DEFAULT_TRANSLATION_SETTINGS } from "open-sse/services/translationEnginesMeta.js";
 
 const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20128";
 const DEFAULT_HEADROOM_URL = process.env.HEADROOM_URL || "http://localhost:8787";
@@ -71,6 +72,8 @@ const DEFAULT_SETTINGS = {
   providerOverrides: {},
   // Codex CLI / App model mapping to redirect incoming standard model IDs
   codexModelMapping: {},
+  // Free user-message -> English translator settings (mode/engine/benchmarks/per-custom-provider toggle)
+  userMessageTranslation: DEFAULT_TRANSLATION_SETTINGS,
 };
 
 const SETTINGS_CACHE_KEY = "__nineRouterSettingsCache";
@@ -127,6 +130,16 @@ export function mergeWithDefaults(raw) {
   } else {
     merged.customPrompt = config.presets.find(p => p?.name === config.active)?.system ?? "";
   }
+  const rawTr = raw?.userMessageTranslation;
+  merged.userMessageTranslation = {
+    ...DEFAULT_TRANSLATION_SETTINGS,
+    ...(rawTr && typeof rawTr === "object" && !Array.isArray(rawTr) ? rawTr : {}),
+    providerEnabled:
+      rawTr?.providerEnabled && typeof rawTr.providerEnabled === "object" && !Array.isArray(rawTr.providerEnabled)
+        ? { ...rawTr.providerEnabled }
+        : {},
+    benchmarks: Array.isArray(rawTr?.benchmarks) ? rawTr.benchmarks : [],
+  };
   return merged;
 }
 

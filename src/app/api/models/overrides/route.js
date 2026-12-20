@@ -62,6 +62,18 @@ function validatePatch(body) {
       patch.customPrompt = body.customPrompt.trim() ? body.customPrompt : null;
     }
   }
+  if (Object.hasOwn(body, "translateToEnglish")) {
+    const val = body.translateToEnglish;
+    if (val === null || val === "") {
+      patch.translateToEnglish = null;
+    } else if (val === "on" || val === true) {
+      patch.translateToEnglish = "on";
+    } else if (val === "off" || val === false) {
+      patch.translateToEnglish = "off";
+    } else {
+      return { error: "translateToEnglish must be 'on', 'off', or null" };
+    }
+  }
   return { patch };
 }
 
@@ -82,7 +94,7 @@ export async function GET(request) {
 }
 
 // POST /api/models/overrides
-// body: { providerId, modelId, contextWindow?, effort?, accountIds?, customPromptEnabled?, customPrompt? }
+// body: { providerId, modelId, contextWindow?, effort?, accountIds?, customPromptEnabled?, customPrompt?, translateToEnglish? }
 // A null/empty field clears that override. Sending all fields clears the entry.
 export async function POST(request) {
   try {

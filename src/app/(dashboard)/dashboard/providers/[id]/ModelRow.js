@@ -21,6 +21,7 @@ export default function ModelRow({
   onDelete,
   onEdit,
   hasOverride = false,
+  translateActive = false,
 }) {
   const displayModel = thinkingSuffix ? `${fullModel}(${thinkingSuffix})` : fullModel;
   const borderColor = testStatus === "ok"
@@ -48,6 +49,15 @@ export default function ModelRow({
           <code className="w-fit max-w-full break-all rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px] sm:truncate">{displayModel}</code>
           <span className="flex min-w-0 items-center text-[9px] gap-1 pl-1">
             {model.name && <span className="break-all sm:truncate text-[9px] italic text-text-muted/70">{model.name}</span>}
+            {translateActive && (
+              <span
+                className="inline-flex items-center gap-0.5 rounded bg-indigo-500/10 px-1 py-0.25 text-[9px] font-medium text-indigo-600 dark:text-indigo-400"
+                title="Translating non-English user messages to English"
+              >
+                <span className="material-symbols-outlined text-[10px]">translate</span>
+                EN
+              </span>
+            )}
             <CapacityBadges caps={caps} colorOverride="text-text-muted/70" size={12} />
           </span>
         </div>
@@ -164,4 +174,5 @@ ModelRow.propTypes = {
   onDelete: PropTypes.func,
   onEdit: PropTypes.func,
   hasOverride: PropTypes.bool,
+  translateActive: PropTypes.bool,
 };

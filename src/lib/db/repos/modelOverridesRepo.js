@@ -2,7 +2,7 @@ import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 
 const SCOPE = "modelOverrides";
-const OVERRIDE_FIELDS = ["contextWindow", "effort", "accountIds", "customPromptEnabled", "customPrompt"];
+const OVERRIDE_FIELDS = ["contextWindow", "effort", "accountIds", "customPromptEnabled", "customPrompt", "translateToEnglish"];
 
 // Model ids may reach runtime with a thinking suffix ("model(high)") — the
 // override always belongs to the base model.
@@ -40,6 +40,11 @@ function normalizeField(key, value) {
   if (key === "customPrompt") {
     if (typeof value !== "string" || !value.trim()) return undefined;
     return value;
+  }
+  if (key === "translateToEnglish") {
+    if (value === true || value === "on") return "on";
+    if (value === false || value === "off") return "off";
+    return undefined;
   }
   return undefined;
 }

@@ -81,6 +81,18 @@ export {
   saveRequestDetail, getRequestDetails, getRequestDetailById, getDistinctProviders, flushRequestDetails,
 } from "./repos/requestDetailsRepo.js";
 
+// User message translation cache (30-day retention)
+export {
+  getCachedTranslationsBatch,
+  setCachedTranslationsBatch,
+  pruneExpiredTranslationCache,
+  getTranslationCacheStats,
+  clearTranslationCache,
+  resetTranslationCacheMemory,
+  TRANSLATION_CACHE_TTL_MS,
+  TRANSLATION_CACHE_RETENTION_DAYS,
+} from "./repos/translationCacheRepo.js";
+
 // Export/import full DB
 export async function exportDb() {
   const db = await getAdapter();

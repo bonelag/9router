@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { Card, Button, Toggle, Input } from "@/shared/components";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
+import TranslationSettingsCard from "./components/TranslationSettingsCard";
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
@@ -1553,6 +1554,14 @@ export default function ProfilePage() {
             )}
           </div>
         </Card>
+
+        {/* User Message Translator */}
+        <TranslationSettingsCard
+          settings={settings}
+          loading={loading}
+          onPatchSettings={patchSettingOptimistic}
+          notify={notify}
+        />
 
         {/* Observability Settings */}
         <Card>

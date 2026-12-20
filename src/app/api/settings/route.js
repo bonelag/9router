@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
+import { FREE_ENGINES_ORDER, DEFAULT_TRANSLATION_SETTINGS } from "open-sse/services/translationEnginesMeta.js";
 import bcrypt from "bcryptjs";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +60,88 @@ function validatePromptConfig(config) {
   return null;
 }
 
+function validateUserMessageTranslation(raw, existing = DEFAULT_TRANSLATION_SETTINGS) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { error: "Invalid userMessageTranslation settings" };
+  }
+
+  const base = {
+    ...DEFAULT_TRANSLATION_SETTINGS,
+    ...(existing && typeof existing === "object" ? existing : {}),
+    providerEnabled: { ...(existing?.providerEnabled || {}) },
+    benchmarks: Array.isArray(existing?.benchmarks) ? existing.benchmarks : [],
+  };
+
+  if (Object.hasOwn(raw, "mode")) {
+    if (raw.mode !== "auto" && raw.mode !== "manual") {
+      return { error: "Invalid translation mode (must be 'auto' or 'manual')" };
+    }
+    base.mode = raw.mode;
+  }
+  if (Object.hasOwn(raw, "engine")) {
+    if (typeof raw.engine !== "string" || !FREE_ENGINES_ORDER.includes(raw.engine)) {
+      return { error: "Unknown translation engine" };
+    }
+    base.engine = raw.engine;
+  }
+  if (Object.hasOwn(raw, "autoFallback")) {
+    if (typeof raw.autoFallback !== "boolean") {
+      return { error: "autoFallback must be a boolean" };
+    }
+    base.autoFallback = raw.autoFallback;
+  }
+  if (Object.hasOwn(raw, "targetLang")) {
+    if (typeof raw.targetLang !== "string" || !raw.targetLang.trim() || raw.targetLang.trim().length > 16) {
+      return { error: "Invalid targetLang" };
+    }
+    base.targetLang = raw.targetLang.trim();
+  }
+  if (Object.hasOwn(raw, "timeoutMs")) {
+    const n = Number(raw.timeoutMs);
+    if (!Number.isFinite(n) || n < 500 || n > 60000) {
+      return { error: "timeoutMs must be between 500 and 60000" };
+    }
+    base.timeoutMs = Math.floor(n);
+  }
+  if (Object.hasOwn(raw, "providerEnabled")) {
+    if (!raw.providerEnabled || typeof raw.providerEnabled !== "object" || Array.isArray(raw.providerEnabled)) {
+      return { error: "providerEnabled must be a plain object" };
+    }
+    const cleanMap = {};
+    for (const [k, v] of Object.entries(raw.providerEnabled)) {
+      if (typeof k !== "string" || !k.trim()) continue;
+      if (typeof v !== "boolean") {
+        return { error: `providerEnabled[${k}] must be a boolean` };
+      }
+      if (v) cleanMap[k] = true;
+    }
+    base.providerEnabled = cleanMap;
+  }
+  if (Object.hasOwn(raw, "benchmarks")) {
+    if (!Array.isArray(raw.benchmarks) || raw.benchmarks.length > 20) {
+      return { error: "Invalid translation benchmarks array" };
+    }
+    base.benchmarks = raw.benchmarks
+      .filter((b) => b && typeof b.id === "string" && FREE_ENGINES_ORDER.includes(b.id))
+      .map((b) => ({
+        id: b.id,
+        name: typeof b.name === "string" ? b.name.slice(0, 80) : b.id,
+        latencyMs: Number.isFinite(Number(b.latencyMs)) ? Math.max(0, Math.floor(Number(b.latencyMs))) : 0,
+        sample: typeof b.sample === "string" ? b.sample.slice(0, 240) : "",
+        success: b.success === true,
+        error: typeof b.error === "string" ? b.error.slice(0, 240) : null,
+      }));
+  }
+  if (Object.hasOwn(raw, "lastBenchmarkedAt")) {
+    if (raw.lastBenchmarkedAt !== null && !Number.isFinite(Number(raw.lastBenchmarkedAt))) {
+      return { error: "Invalid lastBenchmarkedAt timestamp" };
+    }
+    base.lastBenchmarkedAt = raw.lastBenchmarkedAt === null ? null : Math.floor(Number(raw.lastBenchmarkedAt));
+  }
+
+  return { value: base };
+}
+
 export async function PATCH(request) {
   try {
     const body = await request.json();
@@ -76,6 +159,15 @@ export async function PATCH(request) {
     if ((body.customPromptEnabled !== undefined && typeof body.customPromptEnabled !== "boolean") ||
         (body.customPrompt !== undefined && typeof body.customPrompt !== "string")) {
       return NextResponse.json({ error: "Invalid custom prompt settings" }, { status: 400 });
+    }
+    if (Object.hasOwn(body, "userMessageTranslation")) {
+      const existingSettings = await getSettings();
+      const { error: trErr, value: normalizedTr } = validateUserMessageTranslation(
+        body.userMessageTranslation,
+        existingSettings?.userMessageTranslation
+      );
+      if (trErr) return NextResponse.json({ error: trErr }, { status: 400 });
+      body.userMessageTranslation = normalizedTr;
     }
 
     // Strip protected secrets before any internal handling sets them

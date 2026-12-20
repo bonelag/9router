@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import PropTypes from "prop-types";
 import { Button, Input, Modal, Select, Toggle } from "@/shared/components";
+import { getCurrentLocale, onLocaleChange, translate } from "@/i18n/runtime";
 
 const DEFAULT_EFFORT_LEVELS = ["none", "auto", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -22,10 +23,14 @@ export default function EditModelModal({
   override,
   defaultContextWindow,
   thinkingLevels,
+  isCustomProvider = false,
+  providerTranslateEnabled = false,
   onSave,
 }) {
   // The parent remounts this modal on every open (key includes isOpen), so
   // initializing from props is enough — no reset effect needed.
+  const locale = useSyncExternalStore(onLocaleChange, getCurrentLocale, () => "en");
+  void locale;
   const activeConnections = connections.filter((connection) => connection.isActive !== false);
   const activeConnectionIds = activeConnections.map((connection) => connection.id);
 
@@ -45,6 +50,12 @@ export default function EditModelModal({
   const [customPrompt, setCustomPrompt] = useState(
     () => (typeof override?.customPrompt === "string" ? override.customPrompt : "")
   );
+  const [translateToEnglish, setTranslateToEnglish] = useState(() => {
+    const val = override?.translateToEnglish;
+    if (val === "on" || val === true) return "on";
+    if (val === "off" || val === false) return "off";
+    return "";
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -66,7 +77,7 @@ export default function EditModelModal({
     if (String(contextWindow).trim() !== "") {
       parsedContextWindow = Number(contextWindow);
       if (!Number.isFinite(parsedContextWindow) || parsedContextWindow <= 0) {
-        setError("Context window must be a positive number");
+        setError(translate("Context window must be a positive number"));
         return;
       }
       parsedContextWindow = Math.floor(parsedContextWindow);
@@ -74,7 +85,7 @@ export default function EditModelModal({
 
     const selectedAccountIds = accountIds.filter((id) => activeConnectionIds.includes(id));
     if (activeConnections.length > 0 && selectedAccountIds.length === 0) {
-      setError("Select at least one account");
+      setError(translate("Select at least one account"));
       return;
     }
     const accountPatch = activeConnections.length === 0 || selectedAccountIds.length === activeConnectionIds.length
@@ -90,10 +101,11 @@ export default function EditModelModal({
         accountIds: accountPatch,
         customPromptEnabled,
         customPrompt: customPrompt.trim() ? customPrompt : null,
+        translateToEnglish: translateToEnglish || null,
       });
       onClose();
     } catch (saveError) {
-      setError(saveError.message || "Failed to save model settings");
+      setError(saveError.message || translate("Failed to save model settings"));
     } finally {
       setSaving(false);
     }
@@ -110,10 +122,11 @@ export default function EditModelModal({
         accountIds: null,
         customPromptEnabled: false,
         customPrompt: null,
+        translateToEnglish: null,
       });
       onClose();
     } catch (resetError) {
-      setError(resetError.message || "Failed to reset model settings");
+      setError(resetError.message || translate("Failed to reset model settings"));
     } finally {
       setSaving(false);
     }
@@ -125,6 +138,10 @@ export default function EditModelModal({
     || (Array.isArray(override?.accountIds) && override.accountIds.length)
     || override?.customPromptEnabled
     || override?.customPrompt
+    || override?.translateToEnglish === "on"
+    || override?.translateToEnglish === "off"
+    || override?.translateToEnglish === true
+    || override?.translateToEnglish === false
   );
 
   return (
@@ -148,19 +165,46 @@ export default function EditModelModal({
             placeholder={defaultContextWindow ? String(defaultContextWindow) : "e.g. 200000"}
             hint={
               defaultContextWindow
-                ? `Leave empty to inherit (${Number(defaultContextWindow).toLocaleString("en-US")}).`
-                : "Leave empty to inherit the detected context window."
+                ? translate("Leave empty to inherit ({value}).").replace(
+                    "{value}",
+                    Number(defaultContextWindow).toLocaleString("en-US")
+                  )
+                : translate("Leave empty to inherit the detected context window.")
             }
           />
         </div>
 
         <Select
-          label="Effort override"
+          label={translate("Effort override")}
           value={effort || "__default__"}
           onChange={(event) => setEffort(event.target.value === "__default__" ? "" : event.target.value)}
-          placeholder="Default"
-          options={[{ value: "__default__", label: "Default (client / model)" }, ...effortOptions]}
-          hint="Used when the client request omits effort — overrides the provider-level thinking config."
+          placeholder={translate("Default")}
+          options={[{ value: "__default__", label: translate("Default (client / model)") }, ...effortOptions]}
+          hint={translate("Used when the client request omits effort — overrides the provider-level thinking config.")}
+        />
+
+        <Select
+          label={translate("Translate user messages (to English)")}
+          value={translateToEnglish || "__default__"}
+          onChange={(event) =>
+            setTranslateToEnglish(event.target.value === "__default__" ? "" : event.target.value)
+          }
+          placeholder={translate("Default")}
+          options={[
+            {
+              value: "__default__",
+              label: translate(
+                isCustomProvider
+                  ? providerTranslateEnabled
+                    ? "Default (Inherit provider: On)"
+                    : "Default (Inherit provider: Off)"
+                  : "Default (Off)"
+              ),
+            },
+            { value: "on", label: translate("On (Translate to English)") },
+            { value: "off", label: translate("Off (Do not translate)") },
+          ]}
+          hint={translate("Translates non-English user prompts into English with 30-day caching before dispatch.")}
         />
 
         <div className="flex flex-col gap-2">
@@ -277,8 +321,11 @@ EditModelModal.propTypes = {
     accountIds: PropTypes.arrayOf(PropTypes.string),
     customPromptEnabled: PropTypes.bool,
     customPrompt: PropTypes.string,
+    translateToEnglish: PropTypes.oneOfType([PropTypes.string, PropTypes.bool]),
   }),
   defaultContextWindow: PropTypes.number,
   thinkingLevels: PropTypes.arrayOf(PropTypes.string),
+  isCustomProvider: PropTypes.bool,
+  providerTranslateEnabled: PropTypes.bool,
   onSave: PropTypes.func.isRequired,
 };

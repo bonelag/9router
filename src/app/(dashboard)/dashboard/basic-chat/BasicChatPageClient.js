@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import {
@@ -15,6 +15,11 @@ import {
   buildBasicChatProviderGroups,
   parseBasicChatModelsPayload,
 } from "@/shared/utils/basicChatModelCatalog";
+import {
+  getScrollMetrics,
+  resolveLayoutResizeState,
+  resolveScrollEventState,
+} from "@/shared/utils/basicChatScroll";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js";
@@ -395,6 +400,7 @@ export default function BasicChatPageClient() {
     return globalThis.localStorage.getItem(STORAGE_KEYS.thinkingLevel) || "medium";
   });
   const [thinkingMenuOpen, setThinkingMenuOpen] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [mode, setMode] = useState(() => {
     if (typeof window === "undefined") return "chat";
     return globalThis.localStorage.getItem(STORAGE_KEYS.mode) || "chat";
@@ -411,6 +417,138 @@ export default function BasicChatPageClient() {
   const historyButtonRef = useRef(null);
   const historyMenuRef = useRef(null);
   const thinkingMenuRef = useRef(null);
+  const messagesScrollRef = useRef(null);
+  const messagesContentRef = useRef(null);
+  const shouldAutoScrollRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  const lastScrollHeightRef = useRef(0);
+  const scrollRafRef = useRef(0);
+  const programmaticTimerRef = useRef(null);
+  const scrollEndCleanupRef = useRef(null);
+
+  const cancelProgrammaticScroll = useCallback(() => {
+    programmaticScrollRef.current = false;
+    if (programmaticTimerRef.current) {
+      clearTimeout(programmaticTimerRef.current);
+      programmaticTimerRef.current = null;
+    }
+    if (scrollEndCleanupRef.current) {
+      scrollEndCleanupRef.current();
+      scrollEndCleanupRef.current = null;
+    }
+  }, []);
+
+  const scheduleScrollToBottom = useCallback(() => {
+    if (scrollRafRef.current) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = 0;
+      const el = messagesScrollRef.current;
+      if (!el || !shouldAutoScrollRef.current || programmaticScrollRef.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+      lastScrollHeightRef.current = el.scrollHeight;
+      setShowScrollToBottom((prev) => (prev ? false : prev));
+    });
+  }, []);
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const next = resolveScrollEventState({
+      metrics: el,
+      prevScrollTop: lastScrollTopRef.current,
+      prevScrollHeight: lastScrollHeightRef.current,
+      wasAutoScroll: shouldAutoScrollRef.current,
+      isProgrammaticScroll: programmaticScrollRef.current,
+    });
+    shouldAutoScrollRef.current = next.shouldAutoScroll;
+    if (programmaticScrollRef.current && !next.isProgrammaticScroll) {
+      cancelProgrammaticScroll();
+    }
+    lastScrollTopRef.current = next.lastScrollTop;
+    lastScrollHeightRef.current = next.lastScrollHeight;
+    setShowScrollToBottom((prev) => (prev === next.showJumpButton ? prev : next.showJumpButton));
+  }, [cancelProgrammaticScroll]);
+
+  const handleMessagesWheel = useCallback((event) => {
+    if (event.deltaY >= 0) return;
+    const el = messagesScrollRef.current;
+    if (!el || !getScrollMetrics(el).hasOverflow) return;
+    shouldAutoScrollRef.current = false;
+    cancelProgrammaticScroll();
+    if (scrollRafRef.current) {
+      cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = 0;
+    }
+  }, [cancelProgrammaticScroll]);
+
+  const handleMessagesTouchStart = useCallback(() => {
+    if (programmaticScrollRef.current) {
+      cancelProgrammaticScroll();
+    }
+  }, [cancelProgrammaticScroll]);
+
+  const handleJumpToBottom = useCallback(() => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+
+    cancelProgrammaticScroll();
+    if (scrollRafRef.current) {
+      cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = 0;
+    }
+
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
+    if (prefersReducedMotion || typeof el.scrollTo !== "function") {
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+      lastScrollHeightRef.current = el.scrollHeight;
+      return;
+    }
+
+    programmaticScrollRef.current = true;
+    lastScrollTopRef.current = el.scrollTop;
+    lastScrollHeightRef.current = el.scrollHeight;
+
+    const finishProgrammatic = () => {
+      if (!programmaticScrollRef.current) return;
+      cancelProgrammaticScroll();
+      const node = messagesScrollRef.current;
+      if (!node || !shouldAutoScrollRef.current) return;
+      // Snap to the latest bottom in case new tokens streamed in during smooth scroll.
+      if (getScrollMetrics(node).distanceFromBottom > 1) {
+        node.scrollTop = node.scrollHeight;
+        lastScrollTopRef.current = node.scrollTop;
+        lastScrollHeightRef.current = node.scrollHeight;
+      }
+    };
+
+    const onScrollEnd = () => finishProgrammatic();
+    scrollEndCleanupRef.current = () => {
+      el.removeEventListener("scrollend", onScrollEnd);
+    };
+    el.addEventListener("scrollend", onScrollEnd, { once: true });
+    programmaticTimerRef.current = setTimeout(finishProgrammatic, 500);
+
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [cancelProgrammaticScroll]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = 0;
+      }
+      cancelProgrammaticScroll();
+    };
+  }, [cancelProgrammaticScroll]);
 
   useEffect(() => {
     setIsHydrated(true);
@@ -579,6 +717,66 @@ export default function BasicChatPageClient() {
 
   const currentSession = useMemo(() => sessions.find((session) => session.id === activeSessionId) || null, [sessions, activeSessionId]);
   const currentMessages = currentSession?.messages || [];
+  const lastMessage = currentMessages.length > 0 ? currentMessages[currentMessages.length - 1] : null;
+  const lastMessageStatus = lastMessage?.status || "";
+  const lastMessageImageCount = lastMessage?.images?.length || 0;
+
+  // Reset sticky follow mode and jump to the latest message on hydration or session switch.
+  useEffect(() => {
+    if (!isHydrated) return;
+    cancelProgrammaticScroll();
+    shouldAutoScrollRef.current = true;
+    lastScrollTopRef.current = 0;
+    lastScrollHeightRef.current = 0;
+    scheduleScrollToBottom();
+  }, [activeSessionId, isHydrated, cancelProgrammaticScroll, scheduleScrollToBottom]);
+
+  // Follow new messages and streaming output while sticky auto-scroll is active.
+  useEffect(() => {
+    if (!isHydrated) return;
+    if (shouldAutoScrollRef.current) {
+      scheduleScrollToBottom();
+    }
+  }, [
+    isHydrated,
+    currentMessages.length,
+    streamingMessageId,
+    streamingText,
+    streamingReasoning,
+    lastMessageStatus,
+    lastMessageImageCount,
+    scheduleScrollToBottom,
+  ]);
+
+  // Track content & viewport size changes (markdown/code growth, async image loads, composer resize).
+  useEffect(() => {
+    const scrollEl = messagesScrollRef.current;
+    const contentEl = messagesContentRef.current;
+    if (!scrollEl || !contentEl || typeof ResizeObserver === "undefined") return;
+
+    const handleResize = () => {
+      const node = messagesScrollRef.current;
+      if (!node) return;
+      const next = resolveLayoutResizeState({
+        metrics: node,
+        shouldAutoScroll: shouldAutoScrollRef.current,
+        isProgrammaticScroll: programmaticScrollRef.current,
+      });
+      shouldAutoScrollRef.current = next.shouldAutoScroll;
+      setShowScrollToBottom((prev) => (prev === next.showJumpButton ? prev : next.showJumpButton));
+      if (next.needsFollowScroll) {
+        scheduleScrollToBottom();
+      } else if (!programmaticScrollRef.current) {
+        lastScrollTopRef.current = node.scrollTop;
+        lastScrollHeightRef.current = node.scrollHeight;
+      }
+    };
+
+    const observer = new ResizeObserver(handleResize);
+    observer.observe(contentEl);
+    observer.observe(scrollEl);
+    return () => observer.disconnect();
+  }, [scheduleScrollToBottom]);
 
   // Auto-switch mode to match the selected model's kind, unless the user picked a mode
   // manually this session. Image-gen models → "image"; everything else → "chat".
@@ -941,6 +1139,10 @@ export default function BasicChatPageClient() {
     setStreamingMessageId(assistantMessageId);
     setStreamingText("");
     setStreamingReasoning("");
+    shouldAutoScrollRef.current = true;
+    cancelProgrammaticScroll();
+    setShowScrollToBottom(false);
+    scheduleScrollToBottom();
     abortRef.current?.abort();
     abortRef.current = new AbortController();
 
@@ -1483,7 +1685,13 @@ export default function BasicChatPageClient() {
         ) : null}
 
         <div className="flex flex-1 flex-col min-h-0">
-          <div className="flex-1 overflow-y-auto py-4 custom-scrollbar">
+          <div
+            ref={messagesScrollRef}
+            onScroll={handleMessagesScroll}
+            onWheel={handleMessagesWheel}
+            onTouchStart={handleMessagesTouchStart}
+            className="flex-1 overflow-y-auto pt-4 pb-8 custom-scrollbar"
+          >
             {currentMessages.length === 0 ? (
               <div className="flex min-h-full items-center justify-center px-4 py-8 text-center">
                 <div className="max-w-lg space-y-4">
@@ -1508,7 +1716,7 @@ export default function BasicChatPageClient() {
               </div>
             ) : null}
 
-            <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 lg:px-6">
+            <div ref={messagesContentRef} className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 lg:px-6">
               {currentMessages.map((message) => {
                 const isUser = message.role === "user";
                 const isAssistant = message.role === "assistant";
@@ -1666,7 +1874,24 @@ export default function BasicChatPageClient() {
             </div>
           </div>
 
-          <div className="shrink-0 border-t border-border-subtle bg-black/[0.015] dark:bg-white/[0.015] px-4 pt-3 pb-3 lg:px-6">
+          <div className="relative shrink-0 border-t border-border-subtle bg-black/[0.015] dark:bg-white/[0.015] px-4 pt-3 pb-3 lg:px-6">
+            {showScrollToBottom && currentMessages.length > 0 ? (
+              <div className="pointer-events-none absolute inset-x-0 bottom-[calc(100%+12px)] z-10 flex justify-center px-4">
+                <button
+                  type="button"
+                  onClick={handleJumpToBottom}
+                  aria-label="Scroll to latest message"
+                  title="Scroll to latest message"
+                  className={`pointer-events-auto lg-glass-strong lg-materialize flex size-9 items-center justify-center rounded-full shadow-lg transition-all duration-150 hover:scale-105 hover:border-primary/45 hover:text-primary active:scale-95 ${
+                    isSending
+                      ? "border-primary/40 text-primary"
+                      : "text-text-main"
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[20px] leading-none">arrow_downward</span>
+                </button>
+              </div>
+            ) : null}
             <div className="mx-auto w-full max-w-3xl">
               <div className="lg-inset rounded-[22px] px-3.5 pt-3 pb-2.5 transition-all focus-within:border-primary/45 focus-within:ring-2 focus-within:ring-primary/15">
                 {attachments.length > 0 ? (

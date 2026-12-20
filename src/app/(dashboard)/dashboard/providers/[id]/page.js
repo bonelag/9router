@@ -118,6 +118,9 @@ export default function ProviderDetailPage() {
   const [thinkingMode, setThinkingMode] = useState(() =>
     ((cachedSettings?.providerThinking || {})[providerId] || {}).mode || "auto"
   );
+  const [providerTranslateEnabled, setProviderTranslateEnabled] = useState(() =>
+    isCompatible && cachedSettings?.userMessageTranslation?.providerEnabled?.[providerId] === true
+  );
   const [autoPing, setAutoPing] = useState(() => {
     const k = AUTO_PING_SETTINGS_KEYS[providerId];
     const cfg = (k && cachedSettings?.[k]) || {};
@@ -318,10 +321,16 @@ export default function ProviderDetailPage() {
 
   const handleSaveModelOverride = async (modelId, patch) => {
     const prevOverrides = modelOverrides;
-    const nextOverrides = {
-      ...prevOverrides,
-      [modelId]: { ...(prevOverrides[modelId] || {}), ...patch },
-    };
+    const optimisticEntry = { ...(prevOverrides[modelId] || {}), ...patch };
+    for (const [k, v] of Object.entries(optimisticEntry)) {
+      if (v === null || v === undefined || v === "" || v === false) {
+        delete optimisticEntry[k];
+      }
+    }
+    const nextOverrides = { ...prevOverrides };
+    if (Object.keys(optimisticEntry).length === 0) delete nextOverrides[modelId];
+    else nextOverrides[modelId] = optimisticEntry;
+
     setModelOverrides(nextOverrides);
     setCached(`/api/models/overrides?providerId=${encodeURIComponent(providerId)}`, { overrides: nextOverrides });
 
@@ -333,6 +342,13 @@ export default function ProviderDetailPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Failed to save model settings");
+      if (Object.hasOwn(data, "override")) {
+        const synced = { ...nextOverrides };
+        if (data.override) synced[modelId] = data.override;
+        else delete synced[modelId];
+        setModelOverrides(synced);
+        setCached(`/api/models/overrides?providerId=${encodeURIComponent(providerId)}`, { overrides: synced });
+      }
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("customModelChanged"));
       }
@@ -705,6 +721,9 @@ export default function ProviderDetailPage() {
       // Load per-provider thinking config
       const thinkingCfg = (settingsObj.providerThinking || {})[providerId] || {};
       setThinkingMode(thinkingCfg.mode || "auto");
+      if (isCompatible) {
+        setProviderTranslateEnabled(settingsObj.userMessageTranslation?.providerEnabled?.[providerId] === true);
+      }
       const autoPingSettingsKey = AUTO_PING_SETTINGS_KEYS[providerId];
       const apCfg = autoPingSettingsKey ? settingsObj[autoPingSettingsKey] || {} : {};
       setAutoPing({ enabled: apCfg.enabled === true, connections: apCfg.connections || {}, schedules: apCfg.schedules || {} });
@@ -1864,6 +1883,7 @@ export default function ProviderDetailPage() {
           onDeleteAll={handleDeleteAllModels}
           onEditModel={(modelId) => setEditingModel({ id: modelId, name: modelId })}
           modelOverrides={modelOverrides}
+          providerTranslateEnabled={providerTranslateEnabled}
           connections={connections}
           isAnthropic={isAnthropicCompatible}
         />
@@ -1932,6 +1952,7 @@ export default function ProviderDetailPage() {
             onToggle={(checked) => (checked ? handleEnableModel(model.id) : handleDisableModel(model.id))}
             caps={getRowCaps(model.id)}
             thinkingSuffix={modelOverrides[model.id]?.effort || resolveThinkingSuffix(model.id)}
+            translateActive={modelOverrides[model.id]?.translateToEnglish === "on" || modelOverrides[model.id]?.translateToEnglish === true}
             onEdit={() => setEditingModel({ id: model.id, name: model.name })}
             hasOverride={!!modelOverrides[model.id]}
           />
@@ -1962,6 +1983,7 @@ export default function ProviderDetailPage() {
               onToggle={(checked) => (checked ? handleEnableModel(model.id) : handleDisableModel(model.id))}
               caps={getRowCaps(model.id)}
               thinkingSuffix={modelOverrides[model.id]?.effort || resolveThinkingSuffix(model.id)}
+              translateActive={modelOverrides[model.id]?.translateToEnglish === "on" || modelOverrides[model.id]?.translateToEnglish === true}
               onEdit={() => setEditingModel({ id: model.id, name: model.name })}
               hasOverride={!!modelOverrides[model.id]}
             />
@@ -2235,6 +2257,53 @@ export default function ProviderDetailPage() {
                 Delete
               </Button>
             </div>
+          </div>
+
+          <div className="mt-3 flex items-start sm:items-center justify-between gap-4 border-t border-border/50 pt-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[16px] text-indigo-500">translate</span>
+                <p className="text-sm font-medium text-text-main">Translate User Messages to English</p>
+              </div>
+              <p className="mt-0.5 text-xs text-text-muted">
+                Translates non-English user prompts to English for all models in this custom provider (30-day cached for prompt-cache hits; per-model overrides take priority).{" "}
+                <Link href="/dashboard/profile" className="text-primary hover:underline">
+                  Translator settings
+                </Link>
+              </p>
+            </div>
+            <Toggle
+              checked={providerTranslateEnabled}
+              onChange={async (checked) => {
+                const prevEnabled = providerTranslateEnabled;
+                const currentSettings = useSettingsStore.getState().settings || {};
+                const currentTr = currentSettings.userMessageTranslation || {};
+                const nextProviderMap = { ...(currentTr.providerEnabled || {}) };
+                if (checked) nextProviderMap[providerId] = true;
+                else delete nextProviderMap[providerId];
+
+                setProviderTranslateEnabled(checked);
+                const prevStore = useSettingsStore.getState().setLocalSettings({
+                  userMessageTranslation: {
+                    ...currentTr,
+                    providerEnabled: nextProviderMap,
+                  },
+                });
+                try {
+                  const updated = await useSettingsStore.getState().patchSettings({
+                    userMessageTranslation: {
+                      ...currentTr,
+                      providerEnabled: nextProviderMap,
+                    },
+                  });
+                  if (!updated) throw new Error(translate("Failed to update provider translation toggle"));
+                } catch (err) {
+                  setProviderTranslateEnabled(prevEnabled);
+                  if (prevStore) useSettingsStore.getState().setLocalSettings(prevStore);
+                  notify.error(err?.message || translate("Failed to update provider translation toggle"));
+                }
+              }}
+            />
           </div>
         </Card>
       )}
@@ -2737,6 +2806,8 @@ export default function ProviderDetailPage() {
         override={editingModel ? modelOverrides[editingModel.id] : null}
         defaultContextWindow={editingModel ? (getCaps(`${providerStorageAlias}/${editingModel.id}`)?.defaultContextWindow ?? getCaps(`${providerStorageAlias}/${editingModel.id}`)?.contextWindow) : undefined}
         thinkingLevels={editingModel ? getThinkingLevels(providerId, editingModel.id) : null}
+        isCustomProvider={isCompatible}
+        providerTranslateEnabled={isCompatible && providerTranslateEnabled}
         onSave={handleSaveModelOverride}
       />
 

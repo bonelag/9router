@@ -4,7 +4,7 @@ import { useState } from "react";
 import PropTypes from "prop-types";
 import { Button, Toggle } from "@/shared/components";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
-function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testResult, isTesting, isEnabled = true, onToggle, onEdit, hasOverride = false }) {
+function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testResult, isTesting, isEnabled = true, onToggle, onEdit, hasOverride = false, translateActive = false }) {
   const testStatus = testResult ? (testResult.ok ? "ok" : "error") : null;
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
@@ -30,6 +30,15 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
         <p className="text-sm font-medium truncate">{modelId}</p>
         <div className="flex items-center gap-1 mt-1">
           <code className="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">{fullModel}</code>
+          {translateActive && (
+            <span
+              className="inline-flex items-center gap-0.5 rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-400"
+              title="Translating non-English user messages to English"
+            >
+              <span className="material-symbols-outlined text-[11px]">translate</span>
+              EN
+            </span>
+          )}
           <div className="relative group/btn">
             <button
               onClick={() => onCopy(fullModel, `model-${modelId}`)}
@@ -115,6 +124,7 @@ CompatibleModelRow.propTypes = {
   onToggle: PropTypes.func,
   onEdit: PropTypes.func,
   hasOverride: PropTypes.bool,
+  translateActive: PropTypes.bool,
 };
 
 export default function CompatibleModelsSection({
@@ -136,6 +146,7 @@ export default function CompatibleModelsSection({
   onDeleteAll,
   onEditModel,
   modelOverrides = {},
+  providerTranslateEnabled = false,
   connections,
   isAnthropic
 }) {
@@ -380,6 +391,13 @@ export default function CompatibleModelsSection({
           ) : (
             filteredModels.map(({ id, alias, source }) => {
               const isEnabled = !disabledSet.has("*") && !disabledSet.has(id);
+              const overrideFlag = modelOverrides[id]?.translateToEnglish;
+              const translateActive =
+                overrideFlag === "on" || overrideFlag === true
+                  ? true
+                  : overrideFlag === "off" || overrideFlag === false
+                    ? false
+                    : providerTranslateEnabled;
               return (
                 <CompatibleModelRow
                   key={`${source}-${providerStorageAlias}/${id}`}
@@ -395,6 +413,7 @@ export default function CompatibleModelsSection({
                   onToggle={(checked) => (checked ? onEnableModel?.(id) : onDisableModel?.(id))}
                   onEdit={onEditModel ? () => onEditModel(id) : undefined}
                   hasOverride={!!modelOverrides[id]}
+                  translateActive={translateActive}
                 />
               );
             })
@@ -424,6 +443,7 @@ CompatibleModelsSection.propTypes = {
   onDeleteAll: PropTypes.func,
   onEditModel: PropTypes.func,
   modelOverrides: PropTypes.object,
+  providerTranslateEnabled: PropTypes.bool,
   connections: PropTypes.arrayOf(PropTypes.shape({
     id: PropTypes.string,
     isActive: PropTypes.bool,
