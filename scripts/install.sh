@@ -222,13 +222,21 @@ curl -fL \
   -o "$ARCHIVE"
 
 step "Validating downloaded package"
-unzip -q "$ARCHIVE" -d "$PAYLOAD"
+unzip_status=0
+unzip -q "$ARCHIVE" -d "$PAYLOAD" || unzip_status=$?
+if [ "$unzip_status" -gt 1 ]; then
+  die "Failed to extract downloaded ZIP (unzip exit code $unzip_status)."
+fi
 is_9router_path "$PAYLOAD" ||
   die "Downloaded ZIP is invalid: cli.js and package.json must be at the archive root."
 [ -d "$PAYLOAD/node_modules" ] ||
   die "Downloaded ZIP is not portable: node_modules is missing."
 [ -f "$PAYLOAD/app/server.js" ] ||
   die "Downloaded ZIP is incomplete: app/server.js is missing."
+if [ -f "$PAYLOAD/cli.js" ]; then
+  tr -d '\r' < "$PAYLOAD/cli.js" > "$PAYLOAD/cli.js.tmp" &&
+    mv "$PAYLOAD/cli.js.tmp" "$PAYLOAD/cli.js"
+fi
 
 NEW_VERSION=$(node -e '
   const pkg = require(process.argv[1]);

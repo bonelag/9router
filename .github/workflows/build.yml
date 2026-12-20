@@ -70,6 +70,9 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+
           $productDir = Join-Path $env:GITHUB_WORKSPACE "product"
           $assetName = "9router_$env:VERSION.zip"
           $archivePath = Join-Path $env:GITHUB_WORKSPACE $assetName
@@ -80,6 +83,7 @@ jobs:
           $requiredProductPaths = @(
             "node_modules\node-machine-id\package.json",
             "app\server.js",
+            "app\custom-server.js",
             "app\node_modules\sql.js\dist\sql-wasm.wasm"
           )
           foreach ($requiredPath in $requiredProductPaths) {
@@ -88,11 +92,81 @@ jobs:
             }
           }
 
-          Compress-Archive `
-            -Path (Join-Path $productDir "*") `
-            -DestinationPath $archivePath `
-            -CompressionLevel Optimal `
-            -Force
+          # Normalize cli.js shebang/line endings to LF without UTF-8 BOM for Linux/macOS
+          $cliPath = Join-Path $productDir "cli.js"
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          $cliContent = [System.IO.File]::ReadAllText($cliPath, $utf8NoBom)
+          $cliContent = $cliContent.Replace("`r`n", "`n").Replace("`r", "`n")
+          [System.IO.File]::WriteAllText($cliPath, $cliContent, $utf8NoBom)
+
+          if (Test-Path -LiteralPath $archivePath) {
+            Remove-Item -LiteralPath $archivePath -Force
+          }
+
+          # PowerShell 5.1 Compress-Archive writes '\' separators inside zip entries,
+          # which Linux/macOS unzip rejects or flags as broken filenames.
+          $productRoot = [System.IO.Path]::GetFullPath($productDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+          $files = Get-ChildItem -LiteralPath $productRoot -Recurse -File -Force
+          $archive = [System.IO.Compression.ZipFile]::Open($archivePath, [System.IO.Compression.ZipArchiveMode]::Create)
+          try {
+            foreach ($file in $files) {
+              $entryName = $file.FullName.Substring($productRoot.Length).Replace('\', '/')
+              [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $archive,
+                $file.FullName,
+                $entryName,
+                [System.IO.Compression.CompressionLevel]::Optimal
+              )
+            }
+          } finally {
+            $archive.Dispose()
+          }
+
+          # Verify zero backslash entries, required POSIX paths, and LF shebang without BOM
+          $readArchive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
+          try {
+            $badEntries = @($readArchive.Entries | Where-Object { $_.FullName.Contains('\') })
+            if ($badEntries.Count -gt 0) {
+              throw "Archive contains $($badEntries.Count) backslash entries (example: $($badEntries[0].FullName))"
+            }
+
+            $entryNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            foreach ($entry in $readArchive.Entries) {
+              [void]$entryNames.Add($entry.FullName)
+            }
+            foreach ($req in @(
+              "cli.js",
+              "package.json",
+              "node_modules/node-machine-id/package.json",
+              "app/server.js",
+              "app/custom-server.js",
+              "app/node_modules/sql.js/dist/sql-wasm.wasm"
+            )) {
+              if (-not $entryNames.Contains($req)) {
+                throw "Archive missing required POSIX entry: $req"
+              }
+            }
+
+            $cliEntry = $readArchive.GetEntry("cli.js")
+            $cliStream = $cliEntry.Open()
+            try {
+              $buf = New-Object byte[] 20
+              $readTotal = 0
+              while ($readTotal -lt 20) {
+                $n = $cliStream.Read($buf, $readTotal, 20 - $readTotal)
+                if ($n -le 0) { break }
+                $readTotal += $n
+              }
+              $headerText = [System.Text.Encoding]::ASCII.GetString($buf, 0, $readTotal)
+              if ($headerText -ne "#!/usr/bin/env node`n") {
+                throw "Archive cli.js header invalid (expected LF shebang without BOM, got: $([BitConverter]::ToString($buf, 0, $readTotal)))"
+              }
+            } finally {
+              $cliStream.Dispose()
+            }
+          } finally {
+            $readArchive.Dispose()
+          }
 
           $verifyDir = Join-Path $env:RUNNER_TEMP "9router-package-check"
           if (Test-Path -LiteralPath $verifyDir) {
