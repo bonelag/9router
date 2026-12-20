@@ -3,6 +3,8 @@ import { getSettings, updateSettings } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { FREE_ENGINES_ORDER, DEFAULT_TRANSLATION_SETTINGS } from "open-sse/services/translationEnginesMeta.js";
+import { extractDashboardAuthToken, verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
+import { isLocalhostDashboardRequest } from "@/lib/auth/localRequest";
 import bcrypt from "bcryptjs";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +17,7 @@ const SETTINGS_RESPONSE_HEADERS = {
 // Secrets must never be mass-assigned from request body (CWE-915)
 const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
 
-export async function GET() {
+export async function GET(request) {
   try {
     const settings = await getSettings();
     const { password, oidcClientSecret, ...safeSettings } = settings;
@@ -23,12 +25,17 @@ export async function GET() {
     
     const enableRequestLogs = process.env.ENABLE_REQUEST_LOGS === "true";
     const enableTranslator = process.env.ENABLE_TRANSLATOR === "true";
+    const isLocalhost = Boolean(request && isLocalhostDashboardRequest(request));
+    const authToken = request ? extractDashboardAuthToken(request) : null;
+    const isAuthenticated = Boolean(authToken && (await verifyDashboardAuthToken(authToken)));
     
     return NextResponse.json({ 
       ...safeSettings, 
       enableRequestLogs,
       enableTranslator,
-      hasPassword: !!password
+      hasPassword: !!password,
+      isLocalhost,
+      isAuthenticated,
     }, { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
     console.log("Error getting settings:", error);

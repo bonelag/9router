@@ -212,6 +212,7 @@ export async function getCloudUrl() {
   );
 }
 
-export async function exportSettings() {
-  return await readRaw();
+export async function exportSettings(db) {
+  const adapter = db || (await getAdapter());
+  return await readRaw(adapter);
 }

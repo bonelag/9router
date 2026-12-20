@@ -38,6 +38,20 @@ export async function createDashboardAuthToken(claims = {}) {
     .sign(SECRET);
 }
 
+export function extractDashboardAuthToken(request) {
+  const fromCookies = request?.cookies?.get?.("auth_token")?.value;
+  if (fromCookies) return fromCookies;
+  const cookieHeader = request?.headers?.get?.("cookie");
+  if (typeof cookieHeader !== "string" || !cookieHeader) return null;
+  const match = cookieHeader.match(/(?:^|;\s*)auth_token=([^;]+)/);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1].trim());
+  } catch {
+    return match[1].trim();
+  }
+}
+
 export async function verifyDashboardAuthToken(token) {
   if (!token) return false;
   try {

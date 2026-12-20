@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useSyncExternalStore } from "react";
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import { Card, Button, Toggle, Input } from "@/shared/components";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
@@ -11,6 +11,8 @@ import { APP_CONFIG } from "@/shared/constants/config";
 import { getPreferredLocale } from "@/i18n/preference";
 import { LOCALE_FLAGS } from "@/shared/constants/locales";
 import useSettingsStore from "@/store/settingsStore";
+import useProviderStore from "@/store/providerStore";
+import { invalidateCache } from "@/shared/utils/clientCache";
 import { useNotificationStore } from "@/store/notificationStore";
 
 const emptySubscribe = () => () => {};
@@ -36,6 +38,7 @@ export default function ProfilePage() {
   const [dbLoading, setDbLoading] = useState(false);
   const [dbStatus, setDbStatus] = useState({ type: "", message: "" });
   const [dbAuth, setDbAuth] = useState({ open: false, mode: "", password: "" });
+  const [importRevision, setImportRevision] = useState(0);
   const pendingImportRef = useRef(null);
   const [oidcForm, setOidcForm] = useState({
     authMode: "password",
@@ -84,42 +87,45 @@ export default function ProfilePage() {
   const [proxyLoading, setProxyLoading] = useState(false);
   const [proxyTestLoading, setProxyTestLoading] = useState(false);
 
+  const applyLoadedSettings = useCallback((data) => {
+    if (!data) return;
+    setSettings(data);
+    setOidcForm({
+      authMode: data?.authMode || "password",
+      oidcIssuerUrl: data?.oidcIssuerUrl || "",
+      oidcClientId: data?.oidcClientId || "",
+      oidcScopes: data?.oidcScopes || "openid profile email",
+      oidcLoginLabel: data?.oidcLoginLabel || "Sign in with OIDC",
+    });
+    setOidcClientSecret("");
+    setSsoTypeTab(data?.ssoType || "saml");
+    setSamlForm({
+      samlEntryPoint: data?.samlEntryPoint || "",
+      samlIssuer: data?.samlIssuer || "urn:9router:sp",
+      samlCert: data?.samlCert || "",
+      samlLoginLabel: data?.samlLoginLabel || "Sign in with SAML SSO",
+      samlAttributeEmail: data?.samlAttributeEmail || "email",
+      samlAttributeName: data?.samlAttributeName || "name",
+    });
+    setOidcExpanded(
+      data?.authMode === "sso" ||
+      data?.authMode === "saml" ||
+      data?.authMode === "oidc" ||
+      data?.authMode === "both"
+    );
+    setProxyForm({
+      outboundProxyEnabled: data?.outboundProxyEnabled === true,
+      outboundProxyUrl: data?.outboundProxyUrl || "",
+      outboundNoProxy: data?.outboundNoProxy || "",
+    });
+  }, []);
+
   useEffect(() => {
     let active = true;
     useSettingsStore.getState().fetchSettings({ force: true })
       .then((data) => {
         if (!active || !data) return;
-        setSettings(data);
-        setOidcForm({
-          authMode: data?.authMode || "password",
-          oidcIssuerUrl: data?.oidcIssuerUrl || "",
-          oidcClientId: data?.oidcClientId || "",
-          oidcScopes: data?.oidcScopes || "openid profile email",
-          oidcLoginLabel: data?.oidcLoginLabel || "Sign in with OIDC",
-        });
-        setOidcClientSecret("");
-        setSsoTypeTab(data?.ssoType || "saml");
-        setSamlForm({
-          samlEntryPoint: data?.samlEntryPoint || "",
-          samlIssuer: data?.samlIssuer || "urn:9router:sp",
-          samlCert: data?.samlCert || "",
-          samlLoginLabel: data?.samlLoginLabel || "Sign in with SAML SSO",
-          samlAttributeEmail: data?.samlAttributeEmail || "email",
-          samlAttributeName: data?.samlAttributeName || "name",
-        });
-        if (
-          data?.authMode === "sso" ||
-          data?.authMode === "saml" ||
-          data?.authMode === "oidc" ||
-          data?.authMode === "both"
-        ) {
-          setOidcExpanded(true);
-        }
-        setProxyForm({
-          outboundProxyEnabled: data?.outboundProxyEnabled === true,
-          outboundProxyUrl: data?.outboundProxyUrl || "",
-          outboundNoProxy: data?.outboundNoProxy || "",
-        });
+        applyLoadedSettings(data);
         setLoading(false);
       })
       .catch((err) => {
@@ -127,7 +133,7 @@ export default function ProfilePage() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, []);
+  }, [applyLoadedSettings]);
 
   const updateOutboundProxy = async (e) => {
     e.preventDefault();
@@ -605,24 +611,36 @@ export default function ProfilePage() {
 
   const reloadSettings = async () => {
     try {
-      const res = await fetch("/api/settings");
-      if (!res.ok) return;
-      const data = await res.json();
-      setSettings(data);
+      invalidateCache();
+      useProviderStore.getState().invalidate();
+      useSettingsStore.getState().invalidate();
+      const data = await useSettingsStore.getState().fetchSettings({ force: true });
+      if (data) applyLoadedSettings(data);
+      setImportRevision((n) => n + 1);
     } catch (err) {
       console.error("Failed to reload settings:", err);
     }
   };
 
-  const handleExportDatabase = async (password) => {
+  const isLocalAccess = typeof settings.isLocalhost === "boolean" ? settings.isLocalhost : !isRemoteHost;
+  const canExportWithoutPassword =
+    settings.requireLogin === false ||
+    settings.isAuthenticated === true ||
+    isLocalAccess;
+
+  const handleExportDatabase = async (password = "") => {
     setDbLoading(true);
     setDbStatus({ type: "", message: "" });
     try {
       const res = await fetch("/api/settings/database", {
-        headers: { "x-9r-password": password },
+        headers: password ? { "x-9r-password": password } : {},
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        if (!password && res.status === 401 && data.error === "Invalid password") {
+          setDbAuth({ open: true, mode: "export", password: "" });
+          return;
+        }
         throw new Error(data.error || "Failed to export database");
       }
 
@@ -765,7 +783,13 @@ export default function ProfilePage() {
               <Button
                 variant="secondary"
                 icon="download"
-                onClick={() => setDbAuth({ open: true, mode: "export", password: "" })}
+                onClick={() => {
+                  if (canExportWithoutPassword) {
+                    handleExportDatabase();
+                  } else {
+                    setDbAuth({ open: true, mode: "export", password: "" });
+                  }
+                }}
                 loading={dbLoading}
                 className="w-full sm:w-auto"
               >
@@ -1557,6 +1581,7 @@ export default function ProfilePage() {
 
         {/* User Message Translator */}
         <TranslationSettingsCard
+          key={importRevision}
           settings={settings}
           loading={loading}
           onPatchSettings={patchSettingOptimistic}

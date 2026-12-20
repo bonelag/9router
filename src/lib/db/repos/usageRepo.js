@@ -787,6 +787,14 @@ export async function getUsageStats(period = "all") {
   return stats;
 }
 
+export function invalidateUsageCaches() {
+  connCache.map = {};
+  connCache.ts = 0;
+  recentRing.items = [];
+  recentRing.initialized = false;
+  statsEmitter.emit("update");
+}
+
 export async function clearAllUsageStats() {
   const inflightFlush = clearRequestDetailsBuffer();
   if (inflightFlush) {

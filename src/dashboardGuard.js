@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getSettings, validateApiKey } from "@/lib/localDb";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
-import { isLocalRequest } from "@/lib/auth/localRequest";
+import { isLocalRequest, isLocalhostDashboardRequest } from "@/lib/auth/localRequest";
 
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const CLI_TOKEN_SALT = "9r-cli-auth";
@@ -40,7 +40,6 @@ const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex", "
 // Always require JWT token regardless of requireLogin setting
 const ALWAYS_PROTECTED = [
   "/api/shutdown",
-  "/api/settings/database",
   "/api/version/shutdown",
   "/api/version/update",
   "/api/oauth/cursor/auto-import",
@@ -173,6 +172,29 @@ export async function proxy(request) {
     if (!(await canAccessLocalOnlyRoute(request))) {
       return NextResponse.json({ error: "Local only: CLI token required" }, { status: 403 });
     }
+  }
+
+  // Database backup export/import auth:
+  // - GET (export): allow CLI token, logged-in JWT session, direct localhost, or requireLogin === false
+  // - Non-GET (import): allow CLI token, logged-in JWT session, or requireLogin === false
+  //   (route handler still enforces dashboard password verification on import)
+  if (pathname === "/api/settings/database" || pathname.startsWith("/api/settings/database/")) {
+    const method = (request.method || "GET").toUpperCase();
+    if (method === "GET") {
+      if (
+        await hasValidCliToken(request) ||
+        await hasValidToken(request) ||
+        isLocalhostDashboardRequest(request) ||
+        ((await loadSettings())?.requireLogin === false)
+      ) {
+        return NextResponse.next();
+      }
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (await hasValidCliToken(request) || await isAuthenticated(request)) {
+      return NextResponse.next();
+    }
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   // Always protected - require valid JWT or local CLI token (machineId-based)

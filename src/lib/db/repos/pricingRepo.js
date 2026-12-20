@@ -11,6 +11,10 @@ function invalidate() {
   cache = { value: null, expiresAt: 0 };
 }
 
+export function invalidatePricingCache() {
+  invalidate();
+}
+
 async function getUserPricing() {
   return await pricingKv.getAll();
 }
