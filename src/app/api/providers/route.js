@@ -1,3 +1,5 @@
+import { readProviderCatalogs } from "@/lib/db/repos/connectionsRepo.js";
+import { activeCatalogProviders, catalogModelsByProvider } from "@/shared/utils/selectableModels";
 import { NextResponse } from "next/server";
 import {
   getProviderConnections,
@@ -73,6 +75,14 @@ export async function GET(request) {
         name,
       };
     });
+
+    if (request?.url && new URL(request.url).searchParams.get("include") === "models") {
+      const catalogs = await readProviderCatalogs(activeCatalogProviders(connections));
+      return NextResponse.json(
+        { connections: safeConnections, isLocalhost, liveModels: catalogModelsByProvider(catalogs) },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
 
     return NextResponse.json(
       { connections: safeConnections, isLocalhost },

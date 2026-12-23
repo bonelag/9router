@@ -50,6 +50,7 @@ import {
   mapCustomProviderNode,
   matchesStatusFilter,
   reorderCustomProviderNodes,
+  sortProviderCards,
   sortProviderNodesByOrder,
 } from "./utils";
 
@@ -123,6 +124,7 @@ function getConnectionErrorTag(connection) {
 const APIKEY_INITIAL_VISIBLE = 20;
 const EMPTY_STATS = Object.freeze({
   connected: 0,
+  hasActiveConnection: false,
   error: 0,
   total: 0,
   errorCode: null,
@@ -180,6 +182,7 @@ function computeStatsForConnections(allProviderConnections, authType) {
   );
 
   let connected = 0;
+  let hasActiveConnection = false;
   let error = 0;
   let allDisabled = true;
   let latestError = null;
@@ -191,6 +194,7 @@ function computeStatsForConnections(allProviderConnections, authType) {
     const status = getEffectiveStatus(c);
     if (status === "active" || status === "success") {
       connected += 1;
+      if (c.isActive !== false) hasActiveConnection = true;
     } else if (
       status === "error" ||
       status === "expired" ||
@@ -208,6 +212,7 @@ function computeStatsForConnections(allProviderConnections, authType) {
   const total = providerConnections.length;
   return {
     connected,
+    hasActiveConnection,
     error,
     total,
     errorCode: latestError ? getConnectionErrorTag(latestError) : null,
@@ -291,19 +296,6 @@ export default function ProvidersPage() {
     const key = Array.isArray(authType) ? `${providerId}::${authType.join(",")}` : `${providerId}::${authType}`;
     return providerStatsMap.get(key) || EMPTY_STATS;
   }, [providerStatsMap]);
-
-  const sortByPriority = useCallback((entries, authType) =>
-    [...entries].sort(([ka, a], [kb, b]) => {
-      const pa = a.priority ?? 999;
-      const pb = b.priority ?? 999;
-      if (pa !== pb) return pa - pb;
-      const sa = getProviderStats(ka, authType);
-      const sb = getProviderStats(kb, authType);
-      const ca = sa.connected > 0 ? 1 : 0;
-      const cb = sb.connected > 0 ? 1 : 0;
-      if (ca !== cb) return cb - ca;
-      return (a.name || "").localeCompare(b.name || "");
-    }), [getProviderStats]);
 
   useEffect(() => {
     let mounted = true;
@@ -448,88 +440,43 @@ export default function ProvidersPage() {
     }
   };
 
-  const oauthEntries = useMemo(() =>
-    sortByPriority(
-      Object.entries(OAUTH_PROVIDERS).filter(
-        ([key, info]) =>
-          !info.hidden &&
-          matchSearch(info.name) &&
-          matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth),
-      ),
-      "oauth",
-    ), [sortByPriority, matchSearch, matchStatus, getProviderStats]);
+  const getCards = useCallback((entries, getAuthTypes, cardType, llmOnly = false) =>
+    entries
+      .filter(([, info]) => !info.hidden && matchSearch(info.name) &&
+        (!llmOnly || (info.serviceKinds ?? ["llm"]).includes("llm")))
+      .map(([key, info]) => {
+        const authTypes = getAuthTypes(info, key);
+        return { key, info, authTypes, cardType, stats: getProviderStats(key, authTypes) };
+      })
+      .filter(({ info, stats }) => matchStatus(stats, info.noAuth)),
+  [matchSearch, matchStatus, getProviderStats]);
 
-  const freeEntries = useMemo(() =>
-    Object.entries(FREE_PROVIDERS)
-      .filter(
-        ([key, info]) =>
-          !info.hidden &&
-          matchSearch(info.name) &&
-          matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth),
-      )
-      .sort(([, a], [, b]) => (b.noAuth ? 1 : 0) - (a.noAuth ? 1 : 0)), [matchSearch, matchStatus, getProviderStats]);
+  const oauthEntries = useMemo(
+    () => sortProviderCards(getCards(Object.entries(OAUTH_PROVIDERS), dualAuthTypes, "oauth")),
+    [getCards]
+  );
 
-  const freeTierEntries = useMemo(() =>
-    Object.entries(FREE_TIER_PROVIDERS)
-      .filter(
-        ([key, info]) =>
-          !info.hidden &&
-          matchSearch(info.name) &&
-          (info.serviceKinds ?? ["llm"]).includes("llm") &&
-          matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth),
-      )
-      .sort(([ka, a], [kb, b]) => {
-        const pa = a.priority ?? 999;
-        const pb = b.priority ?? 999;
-        if (pa !== pb) return pa - pb;
-        const noAuthDiff = (b.noAuth ? 1 : 0) - (a.noAuth ? 1 : 0);
-        if (noAuthDiff !== 0) return noAuthDiff;
-        const ca = getProviderStats(ka, dualAuthTypes(a, ka)).connected > 0 ? 0 : 1;
-        const cb = getProviderStats(kb, dualAuthTypes(b, kb)).connected > 0 ? 0 : 1;
-        if (ca !== cb) return ca - cb;
-        return (a.name || "").localeCompare(b.name || "");
-      }), [matchSearch, matchStatus, getProviderStats]);
+  const freeEntries = useMemo(
+    () => sortProviderCards([
+      ...getCards(Object.entries(FREE_PROVIDERS), dualAuthTypes, "free"),
+      ...getCards(Object.entries(FREE_TIER_PROVIDERS), dualAuthTypes, "freeTier", true),
+    ]),
+    [getCards]
+  );
 
-  // API Key: connected providers first, then alphabetical by name
-  const apikeyEntries = useMemo(() =>
-    Object.entries(APIKEY_PROVIDERS)
-      .filter(
-        ([key, info]) =>
-          !info.hidden &&
-          (info.serviceKinds ?? ["llm"]).includes("llm") &&
-          matchSearch(info.name) &&
-          matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth),
-      )
-      .sort(([ka, a], [kb, b]) => {
-        const ca = getProviderStats(ka, dualAuthTypes(a, ka)).total > 0 ? 0 : 1;
-        const cb = getProviderStats(kb, dualAuthTypes(b, kb)).total > 0 ? 0 : 1;
-        if (ca !== cb) return ca - cb;
-        return (a.name || "").localeCompare(b.name || "");
-      }), [matchSearch, matchStatus, getProviderStats]);
+  const apikeyEntries = useMemo(
+    () => sortProviderCards(getCards(Object.entries(APIKEY_PROVIDERS), dualAuthTypes, "apikey", true)),
+    [getCards]
+  );
   const isApikeySearching = !!searchQuery.trim() || statusFilter !== "all";
-  const visibleApikeyEntries = useMemo(() =>
-    isApikeySearching || showAllApikey
-      ? apikeyEntries
-      : apikeyEntries.slice(0, APIKEY_INITIAL_VISIBLE), [isApikeySearching, showAllApikey, apikeyEntries]);
+  const visibleApikeyEntries = useMemo(
+    () => sortProviderCards([
+      ...(isApikeySearching || showAllApikey ? apikeyEntries : apikeyEntries.slice(0, APIKEY_INITIAL_VISIBLE)),
+      ...getCards(Object.entries(WEB_COOKIE_PROVIDERS), () => "cookie", "cookie", true),
+    ]),
+    [isApikeySearching, showAllApikey, apikeyEntries, getCards]
+  );
   const hiddenApikeyCount = apikeyEntries.length - APIKEY_INITIAL_VISIBLE;
-
-  // Web Cookie: providers authenticated by a pasted browser/session cookie
-  // (connections are stored with authType "cookie" — see POST /api/providers).
-  const webCookieEntries = useMemo(() =>
-    Object.entries(WEB_COOKIE_PROVIDERS)
-      .filter(
-        ([key, info]) =>
-          !info.hidden &&
-          (info.serviceKinds ?? ["llm"]).includes("llm") &&
-          matchSearch(info.name) &&
-          matchStatus(getProviderStats(key, "cookie"), info.noAuth),
-      )
-      .sort(([ka, a], [kb, b]) => {
-        const ca = getProviderStats(ka, "cookie").total > 0 ? 0 : 1;
-        const cb = getProviderStats(kb, "cookie").total > 0 ? 0 : 1;
-        if (ca !== cb) return ca - cb;
-        return (a.name || "").localeCompare(b.name || "");
-      }), [matchSearch, matchStatus, getProviderStats]);
 
   const handleCompatibleNodeCreated = (node, connection, closeModal) => {
     setProviderNodes((prev) => {
@@ -559,9 +506,7 @@ export default function ProvidersPage() {
   const hasAnyResult =
     oauthEntries.length > 0 ||
     freeEntries.length > 0 ||
-    freeTierEntries.length > 0 ||
-    apikeyEntries.length > 0 ||
-    webCookieEntries.length > 0 ||
+    visibleApikeyEntries.length > 0 ||
     customProviders.length > 0;
 
   return (
@@ -675,25 +620,22 @@ export default function ProvidersPage() {
           </Button>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-          {oauthEntries.map(([key, info]) => {
-            const authTypes = dualAuthTypes(info, key);
-            return (
-              <ProviderCard
-                key={key}
-                providerId={key}
-                provider={info}
-                stats={getProviderStats(key, authTypes)}
-                authType="oauth"
-                onToggle={(active) => handleToggleProvider(key, authTypes, active)}
-              />
-            );
-          })}
+          {oauthEntries.map(({ key, info, stats, authTypes }) => (
+            <ProviderCard
+              key={key}
+              providerId={key}
+              provider={info}
+              stats={stats}
+              authType="oauth"
+              onToggle={(active) => handleToggleProvider(key, authTypes, active)}
+            />
+          ))}
         </div>
       </div>
       )}
 
       {/* Free Tier Providers */}
-      {(freeEntries.length > 0 || freeTierEntries.length > 0) && (
+      {freeEntries.length > 0 && (
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
@@ -714,33 +656,17 @@ export default function ProvidersPage() {
           </Button>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-          {freeEntries.map(([key, info]) => {
-            // Dual-auth (e.g. kiro): count/toggle oauth + apikey/api_key so the
-            // card total matches the provider detail page.
-            const freeAuthTypes = dualAuthTypes(info, key);
+          {freeEntries.map(({ key, info, stats, authTypes, cardType }) => {
+            const Provider = cardType === "free" ? ProviderCard : ApiKeyProviderCard;
+            const authType = cardType === "free" ? "free" : Array.isArray(authTypes) ? authTypes[0] : authTypes;
             return (
-              <ProviderCard
+              <Provider
                 key={key}
                 providerId={key}
                 provider={info}
-                stats={getProviderStats(key, freeAuthTypes)}
-                authType="free"
-                onToggle={(active) =>
-                  handleToggleProvider(key, freeAuthTypes, active)
-                }
-              />
-            );
-          })}
-          {freeTierEntries.map(([key, info]) => {
-            const freeAuthTypes = dualAuthTypes(info, key);
-            return (
-              <ApiKeyProviderCard
-                key={key}
-                providerId={key}
-                provider={info}
-                stats={getProviderStats(key, freeAuthTypes)}
-                authType={Array.isArray(freeAuthTypes) ? (freeAuthTypes[0] ?? "apikey") : freeAuthTypes}
-                onToggle={(active) => handleToggleProvider(key, freeAuthTypes, active)}
+                stats={stats}
+                authType={authType}
+                onToggle={(active) => handleToggleProvider(key, authTypes, active)}
               />
             );
           })}
@@ -749,7 +675,7 @@ export default function ProvidersPage() {
       )}
 
       {/* API Key Providers — fixed list */}
-      {apikeyEntries.length > 0 && (
+      {visibleApikeyEntries.length > 0 && (
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
@@ -770,30 +696,14 @@ export default function ProvidersPage() {
           </Button>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-          {visibleApikeyEntries.map(([key, info]) => {
-            // Some API-key providers also support OAuth (e.g. OpenDesign Go,
-            // OpenCode Go/Zen); count/toggle oauth + apikey/api_key so OAuth
-            // connections show on the card and match the detail page.
-            const authTypes = dualAuthTypes(info, key);
-            return (
-              <ApiKeyProviderCard
-                key={key}
-                providerId={key}
-                provider={info}
-                stats={getProviderStats(key, authTypes)}
-                authType="apikey"
-                onToggle={(active) => handleToggleProvider(key, authTypes, active)}
-              />
-            );
-          })}
-          {webCookieEntries.map(([key, info]) => (
+          {visibleApikeyEntries.map(({ key, info, stats, authTypes, cardType }) => (
             <ApiKeyProviderCard
               key={key}
               providerId={key}
               provider={info}
-              stats={getProviderStats(key, "cookie")}
-              authType="cookie"
-              onToggle={(active) => handleToggleProvider(key, "cookie", active)}
+              stats={stats}
+              authType={cardType}
+              onToggle={(active) => handleToggleProvider(key, authTypes, active)}
             />
           ))}
         </div>
