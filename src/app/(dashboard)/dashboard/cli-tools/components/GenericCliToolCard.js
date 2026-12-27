@@ -257,17 +257,16 @@ export default function GenericCliToolCard({
       }
     };
 
-    const [providersData, aliasData, customData, disabledData] = await Promise.all([
-      readJson("/api/providers?include=models"),
+    const [providersData, aliasData, customData, disabledData, deletedData] = await Promise.all([
+      readJson("/api/providers"),
       readJson("/api/models/alias"),
       readJson("/api/models/custom"),
       readJson("/api/models/disabled"),
+      readJson("/api/models/deleted"),
     ]);
 
     const allConnections = providersData?.connections ?? activeProviders ?? [];
     const connections = allConnections.filter((conn) => conn && conn.isActive !== false);
-
-    const liveModels = providersData?.liveModels || {};
 
     const groups = buildModelGroups({
       connections,
@@ -275,7 +274,7 @@ export default function GenericCliToolCard({
       modelAliases: aliasData?.aliases || {},
       customModels: customData?.models || [],
       disabledModels: disabledData?.disabled || {},
-      liveModels,
+      deletedModels: deletedData?.deleted || {},
     });
 
     // Seeds for every model being added: the picker's own row when it carries

@@ -170,15 +170,21 @@ describe("/v1/models & /api/models suppression for OpenCode and providers", () =
     expect(opencodeFetches).toHaveLength(0);
   });
 
-  it("excludes individually disabled/deleted OpenCode live models while keeping enabled ones", async () => {
+  it("excludes individually disabled/deleted OpenCode models without auto-fetching while keeping enabled ones", async () => {
     dbState.disabledModels = { oc: ["big-pickle"] };
     dbState.deletedModels = { oc: ["hy4-flash-free"] };
+    dbState.customModels = [
+      { providerAlias: "oc", id: "big-pickle", type: "llm" },
+      { providerAlias: "oc", id: "hy4-flash-free", type: "llm" },
+      { providerAlias: "oc", id: "muse-ember-1.1-free", type: "llm" },
+      { providerAlias: "oc", id: "flint-v1.1-free", type: "llm" },
+    ];
 
     const models = await buildModelsList(["llm"]);
     const ocIds = models.filter((m) => m.id.startsWith("oc/")).map((m) => m.id);
 
     const opencodeFetches = fetchSpy.mock.calls.filter(([u]) => String(u).includes("opencode.ai/zen/v1/models"));
-    expect(opencodeFetches.length).toBeGreaterThanOrEqual(1);
+    expect(opencodeFetches).toHaveLength(0);
 
     expect(ocIds).not.toContain("oc/big-pickle");
     expect(ocIds).not.toContain("oc/hy4-flash-free");

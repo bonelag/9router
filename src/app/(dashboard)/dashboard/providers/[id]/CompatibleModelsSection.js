@@ -139,6 +139,7 @@ export default function CompatibleModelsSection({
   onAddCustomModelsBatch,
   onDeleteCustomModel,
   disabledModelIds = [],
+  deletedModelIds = [],
   onEnableModel,
   onDisableModel,
   onDisableAll,
@@ -178,12 +179,14 @@ export default function CompatibleModelsSection({
     }
   };
 
+  const deletedSet = new Set(deletedModelIds || []);
+  const isAllDeleted = deletedSet.has("*");
   const allModels = getProviderCustomModelRows({
     customModels,
     modelAliases,
     providerAlias: providerStorageAlias,
     type: "llm",
-  });
+  }).filter((m) => !isAllDeleted && !deletedSet.has(m.id));
 
   const trimmedInput = newModel.trim();
   const searchLower = trimmedInput.toLowerCase();
@@ -436,6 +439,7 @@ CompatibleModelsSection.propTypes = {
   onAddCustomModelsBatch: PropTypes.func,
   onDeleteCustomModel: PropTypes.func.isRequired,
   disabledModelIds: PropTypes.arrayOf(PropTypes.string),
+  deletedModelIds: PropTypes.arrayOf(PropTypes.string),
   onEnableModel: PropTypes.func,
   onDisableModel: PropTypes.func,
   onDisableAll: PropTypes.func,

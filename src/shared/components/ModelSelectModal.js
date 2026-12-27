@@ -11,7 +11,8 @@ import { OAUTH_PROVIDERS, APIKEY_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS,
 import { parseSearchQuery, matchesSearch } from "@/shared/utils/modelSearchFilter";
 import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus";
 import { translate } from "@/i18n/runtime";
-import { NO_AUTH_PROVIDER_IDS, LIVE_CATALOG_PROVIDERS, TYPED_KINDS, buildStandardProviderModels } from "@/shared/utils/selectableModels";
+import { NO_AUTH_PROVIDER_IDS, TYPED_KINDS, buildStandardProviderModels } from "@/shared/utils/selectableModels";
+import { collectProviderKeys, isModelSuppressed } from "@/lib/modelVisibility";
 
 // Provider order: OAuth first, then Free Tier, then API Key (matches dashboard/providers)
 const PROVIDER_ORDER = [
@@ -41,24 +42,63 @@ export default function ModelSelectModal({
 }) {
   // Live-fetched connections on modal open, fallback to activeProviders prop
   const [fetchedConnections, setFetchedConnections] = useState(null);
-  const [liveModelsByProvider, setLiveModelsByProvider] = useState({});
-
-  const fetchConnections = async () => {
-    try {
-      const res = await fetch("/api/providers?include=models", { cache: "no-store" });
-      if (!res.ok) throw new Error(`Failed to fetch providers: ${res.status}`);
-      const data = await res.json();
-      setFetchedConnections(data.connections || []);
-      setLiveModelsByProvider(data.liveModels || {});
-    } catch (error) {
-      console.error("Error fetching providers in ModelSelectModal:", error);
-      setFetchedConnections([]);
-      setLiveModelsByProvider({});
-    }
-  };
+  const { getCaps } = useModelCaps();
+  const [searchQuery, setSearchQuery] = useState("");
+  const [combos, setCombos] = useState([]);
+  const [providerNodes, setProviderNodes] = useState([]);
+  const [customModels, setCustomModels] = useState([]);
+  const [disabledModels, setDisabledModels] = useState({});
+  const [deletedModels, setDeletedModels] = useState({});
 
   useEffect(() => {
-    if (isOpen) fetchConnections();
+    if (!isOpen) return;
+    let active = true;
+    const loadJson = async (url) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
+      return res.json();
+    };
+    fetch("/api/providers")
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Failed to fetch providers: ${res.status}`);
+        return res.json();
+      })
+      .then((data) => { if (active) setFetchedConnections(data.connections || []); })
+      .catch((error) => {
+        console.error("Error fetching providers in ModelSelectModal:", error);
+        if (active) setFetchedConnections([]);
+      });
+    loadJson("/api/combos")
+      .then((data) => { if (active) setCombos(data.combos || []); })
+      .catch((error) => {
+        console.error("Error fetching combos:", error);
+        if (active) setCombos([]);
+      });
+    loadJson("/api/provider-nodes")
+      .then((data) => { if (active) setProviderNodes(data.nodes || []); })
+      .catch((error) => {
+        console.error("Error fetching provider nodes:", error);
+        if (active) setProviderNodes([]);
+      });
+    loadJson("/api/models/custom")
+      .then((data) => { if (active) setCustomModels(data.models || []); })
+      .catch((error) => {
+        console.error("Error fetching custom models:", error);
+        if (active) setCustomModels([]);
+      });
+    loadJson("/api/models/disabled")
+      .then((data) => { if (active) setDisabledModels(data.disabled || {}); })
+      .catch((error) => {
+        console.error("Error fetching disabled models:", error);
+        if (active) setDisabledModels({});
+      });
+    loadJson("/api/models/deleted")
+      .then((data) => { if (active) setDeletedModels(data.deleted || {}); })
+      .catch((error) => {
+        console.error("Error fetching deleted models:", error);
+        if (active) setDeletedModels({});
+      });
+    return () => { active = false; };
   }, [isOpen]);
 
   const effectiveConnections = useMemo(() => {
@@ -81,76 +121,6 @@ export default function ModelSelectModal({
     return getDeactivatedProviderIds(effectiveConnections);
   }, [effectiveConnections]);
 
-  const { getCaps } = useModelCaps();
-  const [searchQuery, setSearchQuery] = useState("");
-  const [combos, setCombos] = useState([]);
-  const [providerNodes, setProviderNodes] = useState([]);
-  const [customModels, setCustomModels] = useState([]);
-  const [disabledModels, setDisabledModels] = useState({});
-  const fetchCombos = async () => {
-    try {
-      const res = await fetch("/api/combos");
-      if (!res.ok) throw new Error(`Failed to fetch combos: ${res.status}`);
-      const data = await res.json();
-      setCombos(data.combos || []);
-    } catch (error) {
-      console.error("Error fetching combos:", error);
-      setCombos([]);
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchCombos();
-  }, [isOpen]);
-
-  const fetchProviderNodes = async () => {
-    try {
-      const res = await fetch("/api/provider-nodes");
-      if (!res.ok) throw new Error(`Failed to fetch provider nodes: ${res.status}`);
-      const data = await res.json();
-      setProviderNodes(data.nodes || []);
-    } catch (error) {
-      console.error("Error fetching provider nodes:", error);
-      setProviderNodes([]);
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchProviderNodes();
-  }, [isOpen]);
-
-  const fetchCustomModels = async () => {
-    try {
-      const res = await fetch("/api/models/custom");
-      if (!res.ok) throw new Error(`Failed to fetch custom models: ${res.status}`);
-      const data = await res.json();
-      setCustomModels(data.models || []);
-    } catch (error) {
-      console.error("Error fetching custom models:", error);
-      setCustomModels([]);
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchCustomModels();
-  }, [isOpen]);
-
-  const fetchDisabledModels = async () => {
-    try {
-      const res = await fetch("/api/models/disabled");
-      if (!res.ok) throw new Error(`Failed to fetch disabled models: ${res.status}`);
-      const data = await res.json();
-      setDisabledModels(data.disabled || {});
-    } catch (error) {
-      console.error("Error fetching disabled models:", error);
-      setDisabledModels({});
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchDisabledModels();
-  }, [isOpen]);
-
   const allProviders = useMemo(() => ({ ...OAUTH_PROVIDERS, ...FREE_PROVIDERS, ...FREE_TIER_PROVIDERS, ...APIKEY_PROVIDERS }), []);
 
   // Group models by provider with priority order
@@ -163,18 +133,14 @@ export default function ModelSelectModal({
 
     // Get all active provider IDs from connections (filtered by kindFilter if set)
     const activeConnectionIds = filteredActiveProviders.map(p => p.provider);
+    const activeConnectionIdSet = new Set(activeConnectionIds);
 
     // No-auth providers: filter by kindFilter as well
     const noAuthIds = (kindFilter
       ? NO_AUTH_PROVIDER_IDS.filter((id) => (AI_PROVIDERS[id]?.serviceKinds || ["llm"]).includes(kindFilter))
       : NO_AUTH_PROVIDER_IDS).filter((id) => !deactivatedProviderIds.has(id));
 
-    // Compatible nodes (OpenAI/Anthropic Compatible) that already have user-added
-    // custom models should be selectable even without an API-key connection. Local /
-    // self-hosted endpoints (Ollama, internal relays, etc.) don't always need a stored
-    // key, so gating on connections hides models the user already added. These nodes
-    // are LLM-only, so only surface them when no kind filter is active.
-    // See #4177, #2113, #2119, #1988.
+    // Only surface compatible nodes that have an active connection and are not deactivated.
     const existingNodeIds = new Set((providerNodes || []).map((n) => n?.id).filter(Boolean));
     const compatibleNodeIds = kindFilter
       ? []
@@ -183,6 +149,7 @@ export default function ModelSelectModal({
           .filter((alias) =>
             (isOpenAICompatibleProvider(alias) || isAnthropicCompatibleProvider(alias)) &&
             existingNodeIds.has(alias) &&
+            activeConnectionIdSet.has(alias) &&
             !deactivatedProviderIds.has(alias)
           );
 
@@ -216,8 +183,7 @@ export default function ModelSelectModal({
         return;
       }
 
-      const live = LIVE_CATALOG_PROVIDERS.includes(providerId) && liveModelsByProvider[providerId];
-      const catalog = live?.length ? live : getModelsByProviderId(providerId);
+      const catalog = getModelsByProviderId(providerId);
       if (providerInfo.passthroughModels) {
         const aliasModels = Object.entries(modelAliases)
           .filter(([, fullModel]) => fullModel.startsWith(`${alias}/`))
@@ -349,15 +315,15 @@ export default function ModelSelectModal({
       }
     });
 
-    // Filter out disabled models per provider (disabled keyed by storage alias OR providerId)
+    // Filter out disabled & deleted models (including '*' wildcards)
     Object.entries(groups).forEach(([providerId, group]) => {
-      const aliasKey = getProviderAlias(providerId);
-      const disabledIds = new Set([
-        ...(disabledModels[aliasKey] || []),
-        ...(disabledModels[providerId] || []),
-      ]);
-      if (disabledIds.size === 0) return;
-      group.models = group.models.filter((m) => !disabledIds.has(m.id));
+      const isCustom = isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId);
+      const providerKeys = isCustom
+        ? Array.from(new Set([providerId, group.alias].filter(Boolean)))
+        : collectProviderKeys(providerId, [group.alias]);
+      group.models = group.models.filter((m) =>
+        !isModelSuppressed(disabledModels, deletedModels, providerKeys, m.id)
+      );
       if (group.models.length === 0) delete groups[providerId];
     });
 
@@ -384,7 +350,7 @@ export default function ModelSelectModal({
     });
 
     return groups;
-  }, [filteredActiveProviders, modelAliases, allProviders, providerNodes, customModels, disabledModels, kindFilter, effectiveConnections, deactivatedProviderIds, liveModelsByProvider]);
+  }, [filteredActiveProviders, modelAliases, allProviders, providerNodes, customModels, disabledModels, deletedModels, kindFilter, effectiveConnections, deactivatedProviderIds]);
 
   // Parse search query into structured query (regex, positive tokens, negative tokens)
   const parsedQuery = useMemo(() => parseSearchQuery(searchQuery), [searchQuery]);

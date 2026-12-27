@@ -20,8 +20,9 @@ export async function register() {
       await import("open-sse/providers/codebuddyMetadataOverride.js");
     installCodeBuddyMetadataSource();
 
-    const { startModelCatalogSync, startProviderModelSync } = await import("@/lib/modelCatalog/sync.js");
+    const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync.js");
     startModelCatalogSync();
-    startProviderModelSync();
+    // Automatic background provider model discovery (startProviderModelSync) is
+    // intentionally disabled: Dashboard state is the strict single source of truth.
   }
 }

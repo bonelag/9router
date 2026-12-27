@@ -11,6 +11,12 @@ vi.mock("@/lib/localDb", () => db);
 vi.mock("@/lib/disabledModelsDb", () => ({
   getDisabledModels: vi.fn(async () => ({})),
 }));
+vi.mock("@/lib/deletedModelsDb", () => ({
+  getDeletedModels: vi.fn(async () => ({})),
+}));
+vi.mock("@/lib/modelOverridesDb", () => ({
+  getModelOverrides: vi.fn(async () => ({})),
+}));
 
 const { buildModelsList } = await import("../../src/app/api/v1/models/route.js");
 
@@ -33,26 +39,23 @@ describe("/v1/models systemone kind", () => {
     expect(ids).toContain("oc/deepseek-v4.1-flash-free");
   });
 
-  it("keeps the static systemone kind when the live catalog omits type", async () => {
+  it("hides static systemone models from the LLM list without performing live fetches", async () => {
     db.getProviderConnections.mockResolvedValue([{
       id: 1,
       provider: "opencode",
       isActive: true,
       providerSpecificData: {},
     }]);
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        models: [{ id: "jev-1.13-free" }, { id: "deepseek-v4.1-flash-free" }],
-      }),
-    }));
+    const fetchMock = vi.fn(async () => {
+      throw new Error("should not auto-fetch");
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     const ids = (await buildModelsList(["llm"])).map((model) => model.id);
 
-    expect(fetchMock).toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(ids).not.toContain("oc/jev-1.13-free");
-    expect(ids).toContain("oc/deepseek-v4.1-flash-free");
+    expect(ids).toContain("oc/muse-spark-1.2-contributor-free");
   });
 });
 

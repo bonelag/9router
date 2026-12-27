@@ -165,12 +165,13 @@ describe("CommandCode catalog — failure handling", () => {
   });
 });
 
-describe("GET /v1/models — the gateway advertises the live catalog", () => {
-  it("replaces the static registry list for the cmc alias", async () => {
+describe("GET /v1/models — enforces strict Dashboard-authoritative catalog", () => {
+  it("does not auto-fetch CommandCode catalog during /v1/models and serves only Dashboard/static entries", async () => {
     const { buildModelsList } = await import("@/app/api/v1/models/route.js");
     const ids = (await buildModelsList(["llm"])).map((m) => m.id);
-    expect(ids).toContain("cmc/claude-sonnet-5-5");
-    expect(ids).toContain("cmc/deepseek/deepseek-v4.1-flash-fast");
+    expect(stub.calls).toHaveLength(0);
+    expect(ids.some((id) => id.startsWith("cmc/"))).toBe(true);
+    expect(ids).not.toContain("cmc/deepseek/deepseek-v4.1-flash-fast");
     expect(ids).not.toContain("cmc/stealth/glyph-cluster:free");
   });
 });

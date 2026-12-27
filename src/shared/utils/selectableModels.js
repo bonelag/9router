@@ -20,6 +20,7 @@ import {
   getProviderAlias,
 } from "@/shared/constants/providers";
 import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus";
+import { collectProviderKeys, isModelSuppressed } from "@/lib/modelVisibility";
 
 // Provider order: OAuth first, then Free Tier, then API Key (matches dashboard/providers)
 export const PROVIDER_ORDER = [
@@ -192,6 +193,7 @@ export function buildModelGroups({
   providerNodes = [],
   customModels = [],
   disabledModels = {},
+  deletedModels = {},
   liveModels = {},
   providers = ALL_PROVIDERS,
 } = {}) {
@@ -201,6 +203,7 @@ export function buildModelGroups({
   const customModelsSafe = asArray(customModels);
   const modelAliasesSafe = modelAliases || {};
   const disabledModelsSafe = disabledModels || {};
+  const deletedModelsSafe = deletedModels || {};
   const allProviders = providers || ALL_PROVIDERS;
   // Paused providers (every connection of theirs is inactive) drop out; providers
   // with no connection row at all stay, e.g. keyless local endpoints.
@@ -216,18 +219,14 @@ export function buildModelGroups({
 
   // Get all active provider IDs from connections (filtered by kindFilter if set)
   const activeConnectionIds = filteredActiveProviders.map(p => p.provider);
+  const activeConnectionIdSet = new Set(activeConnectionIds);
 
   // No-auth providers: filter by kindFilter as well
   const noAuthIds = (kindFilter
     ? NO_AUTH_PROVIDER_IDS.filter((id) => (AI_PROVIDERS[id]?.serviceKinds || ["llm"]).includes(kindFilter))
     : NO_AUTH_PROVIDER_IDS).filter((id) => !deactivatedProviderIds.has(id));
 
-  // Compatible nodes (OpenAI/Anthropic Compatible) that already have user-added
-  // custom models should be selectable even without an API-key connection. Local /
-  // self-hosted endpoints (Ollama, internal relays, etc.) don't always need a stored
-  // key, so gating on connections hides models the user already added. These nodes
-  // are LLM-only, so only surface them when no kind filter is active.
-  // See #4177, #2113, #2119, #1988.
+  // Only surface compatible nodes that have an active connection and are not deactivated.
   const existingNodeIds = new Set((providerNodesSafe || []).map((n) => n?.id).filter(Boolean));
   const compatibleNodeIds = kindFilter
     ? []
@@ -236,6 +235,7 @@ export function buildModelGroups({
         .filter((alias) =>
           (isOpenAICompatibleProvider(alias) || isAnthropicCompatibleProvider(alias)) &&
           existingNodeIds.has(alias) &&
+          activeConnectionIdSet.has(alias) &&
           !deactivatedProviderIds.has(alias)
         );
 
@@ -404,15 +404,15 @@ export function buildModelGroups({
     }
   });
 
-  // Filter out disabled models per provider (disabled keyed by storage alias OR providerId)
+  // Filter out disabled & deleted models per provider (including '*' wildcards)
   Object.entries(groups).forEach(([providerId, group]) => {
-    const aliasKey = getProviderAlias(providerId);
-    const disabledIds = new Set([
-      ...(disabledModelsSafe[aliasKey] || []),
-      ...(disabledModelsSafe[providerId] || []),
-    ]);
-    if (disabledIds.size === 0) return;
-    group.models = group.models.filter((m) => !disabledIds.has(m.id));
+    const isCustom = isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId);
+    const providerKeys = isCustom
+      ? Array.from(new Set([providerId, group.alias].filter(Boolean)))
+      : collectProviderKeys(providerId, [group.alias]);
+    group.models = group.models.filter((m) =>
+      !isModelSuppressed(disabledModelsSafe, deletedModelsSafe, providerKeys, m.id)
+    );
     if (group.models.length === 0) delete groups[providerId];
   });
 

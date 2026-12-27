@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { getProviderConnectionById } from "@/models";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, FREE_PROVIDERS } from "@/shared/constants/providers";
-import { supportsLiveCatalog } from "@/shared/utils/selectableModels";
 import { withModelCapabilities, discoverConnectionModels } from "@/lib/modelCatalog/discovery";
-import { getProviderCatalog } from "@/lib/modelCatalog/sync";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { customProviderFetch } from "open-sse/utils/customHeaders.js";
 
@@ -74,7 +72,7 @@ async function listModels({ params }, forceRefresh) {
       }
     }
 
-    if (connection.isActive === false || (forceRefresh && !supportsLiveCatalog(connection))) {
+    if (connection.isActive === false) {
       return NextResponse.json({ error: "No active catalog for this account" }, { status: 400 });
     }
 
@@ -158,9 +156,7 @@ async function listModels({ params }, forceRefresh) {
       });
     }
 
-    const result = supportsLiveCatalog(connection)
-      ? await getProviderCatalog(connection.provider, forceRefresh)
-      : await discoverConnectionModels(connection);
+    const result = await discoverConnectionModels(connection);
     if (result.error) return NextResponse.json({ error: result.error }, { status: result.status || 502 });
     const { provider } = connection;
     const prefix = ["nous", "qoder", "qoder-cn"].includes(provider);

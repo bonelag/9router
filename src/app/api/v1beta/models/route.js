@@ -1,7 +1,5 @@
-import { PROVIDER_MODELS } from "@/shared/constants/models";
-import { getDisabledModels } from "@/lib/disabledModelsDb";
-import { getDeletedModels } from "@/lib/deletedModelsDb";
-import { collectProviderKeys, isModelSuppressed } from "@/lib/modelVisibility";
+import { buildModelsList } from "@/app/api/v1/models/route.js";
+import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyAccess.js";
 
 /**
  * Handle CORS preflight
@@ -18,16 +16,17 @@ export async function OPTIONS() {
 
 /**
  * GET /v1beta/models - Gemini compatible models list
- * Returns models in Gemini API format
+ * Mirrors the strict Dashboard-authoritative catalog from buildModelsList(["llm"]).
  */
-export async function GET() {
+export async function GET(request) {
   try {
-    const disabled = await getDisabledModels();
-    const deleted = await getDeletedModels();
+    const keyAccess = request ? await getKeyAccessContext(request) : null;
+    const rawModels = await buildModelsList(["llm"]);
+    const activeModels = keyAccess ? await filterModelsListForKey(keyAccess, rawModels) : rawModels;
     const models = [];
     const seen = new Set();
 
-    function addModel({ name, displayName, description, methods = ["generateContent"] }) {
+    function addModel({ name, displayName, description, methods = ["generateContent"], inputTokenLimit = 128000, outputTokenLimit = 8192 }) {
       if (seen.has(name)) return;
       seen.add(name);
       models.push({
@@ -35,29 +34,34 @@ export async function GET() {
         displayName,
         description,
         supportedGenerationMethods: methods,
-        inputTokenLimit: 128000,
-        outputTokenLimit: 8192,
+        inputTokenLimit,
+        outputTokenLimit,
       });
     }
-    
-    for (const [provider, providerModels] of Object.entries(PROVIDER_MODELS)) {
-      const keys = collectProviderKeys(provider);
-      for (const model of providerModels) {
-        if (isModelSuppressed(disabled, deleted, keys, model.id)) continue;
-        addModel({
-          name: `models/${provider}/${model.id}`,
-          displayName: model.name || model.id,
-          description: `${provider} model: ${model.name || model.id}`,
-        });
 
-        if (provider === "gemini") {
-          addModel({
-            name: `models/${model.id}`,
-            displayName: model.name || model.id,
-            description: `Gemini model: ${model.name || model.id}`,
-            methods: ["generateContent", "streamGenerateContent"],
-          });
-        }
+    for (const model of activeModels) {
+      if (!model?.id) continue;
+      const inputTokenLimit = Number.isFinite(model.context_length) ? model.context_length : 128000;
+      const outputTokenLimit = Number.isFinite(model.max_completion_tokens) ? model.max_completion_tokens : 8192;
+
+      addModel({
+        name: `models/${model.id}`,
+        displayName: model.name || model.id,
+        description: `${model.owned_by || "9router"} model: ${model.id}`,
+        inputTokenLimit,
+        outputTokenLimit,
+      });
+
+      if (model.owned_by === "gemini" && model.id.startsWith("gemini/")) {
+        const bareId = model.id.slice(7);
+        addModel({
+          name: `models/${bareId}`,
+          displayName: model.name || bareId,
+          description: `Gemini model: ${bareId}`,
+          methods: ["generateContent", "streamGenerateContent"],
+          inputTokenLimit,
+          outputTokenLimit,
+        });
       }
     }
 
