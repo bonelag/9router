@@ -2,7 +2,7 @@ import { getAdapter } from "../driver.js";
 
 export const TRANSLATION_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const TRANSLATION_CACHE_RETENTION_DAYS = 30;
-const RAM_CACHE_MAX = 5000;
+const RAM_CACHE_MAX = 1000;
 const PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const TOUCH_DEBOUNCE_MS = 60 * 60 * 1000; // 1 hour
 const SQLITE_IN_CHUNK_SIZE = 400;

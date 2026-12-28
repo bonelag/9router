@@ -35,6 +35,32 @@ const LEGACY_SYSTRAY_PKG = "systray";
 const ARM64_TRAY_URL = "https://github.com/decolua/9router/releases/download/tray-binaries/tray_darwin_arm64";
 const ARM64_TRAY_SHA256 = "487e3c365aaa1eb6ad295bf3989711e975b52cee07505bf641c8559954881c81";
 const ARM64_RETRY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const SYSTRAY_RETRY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+function isHeadlessLinux(platform = process.platform, env = process.env) {
+  return platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY;
+}
+
+function systrayAttemptMarker() {
+  return path.join(getRuntimeDir(), ".systray-attempt");
+}
+
+function recentlyAttemptedSystray(now = Date.now()) {
+  try {
+    const at = Number(fs.readFileSync(systrayAttemptMarker(), "utf8").trim());
+    return Number.isFinite(at) && now - at < SYSTRAY_RETRY_COOLDOWN_MS;
+  } catch {
+    return false;
+  }
+}
+
+function markSystrayAttempt(now = Date.now()) {
+  try { fs.writeFileSync(systrayAttemptMarker(), String(now)); } catch {}
+}
+
+function clearSystrayAttempt() {
+  try { fs.rmSync(systrayAttemptMarker(), { force: true }); } catch {}
+}
 
 function hasSystray() {
   return fs.existsSync(path.join(getRuntimeNodeModules(), SYSTRAY_PKG, "package.json"));
@@ -224,21 +250,26 @@ function npmInstall(pkgs, { silent = false } = {}) {
 }
 
 // Public: ensure systray2 is installed on macOS/Linux only.
-// Windows skips entirely (uses PowerShell tray).
+// Windows skips entirely (uses PowerShell tray); headless Linux skips too (no GUI tray).
 function ensureTrayRuntime({ silent = false } = {}) {
   // Always evict the legacy `systray` package — its binary is broken on
   // modern macOS and an AV false-positive on Windows.
   cleanupLegacySystray({ silent });
 
-  if (process.platform === "win32") {
+  if (process.platform === "win32" || isHeadlessLinux()) {
     return { systray: false, skipped: true };
   }
 
   let ready = hasSystray();
   if (!ready) {
+    if (recentlyAttemptedSystray()) {
+      return { systray: false, deferred: true };
+    }
+    markSystrayAttempt();
     ready = npmInstall([`${SYSTRAY_PKG}@${SYSTRAY_VERSION}`], { silent }) && hasSystray();
   }
   if (ready) {
+    clearSystrayAttempt();
     chmodSystrayBin({ silent });
     if (!silent) console.log("✅ System tray ready");
   }
@@ -249,4 +280,4 @@ function ensureTrayRuntime({ silent = false } = {}) {
   return { systray: ready, arm64 };
 }
 
-module.exports = { ensureTrayRuntime, ensureArm64TrayBin };
+module.exports = { ensureTrayRuntime, ensureArm64TrayBin, isHeadlessLinux };

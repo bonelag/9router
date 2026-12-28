@@ -14,6 +14,12 @@ const [NODE_MAJOR] = process.versions.node.split(".").map(Number);
 const USE_NAPI_BUILD = NODE_MAJOR >= 22;
 const BETTER_SQLITE3_VERSION = USE_NAPI_BUILD ? "13.0.3" : "12.6.2";
 const SQL_JS_VERSION = "1.14.1";
+const BETTER_SQLITE_RETRY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+function shouldSkipBetterSqlite(nodeVersion = process.versions.node) {
+  const [nodeMajor] = String(nodeVersion || "").split(".").map(Number);
+  return Number.isFinite(nodeMajor) && nodeMajor >= 24;
+}
 
 function getDataDir() {
   if (process.env.DATA_DIR) return process.env.DATA_DIR;
@@ -136,6 +142,27 @@ function isSqlJsWasmValid() {
   return fs.existsSync(runtimeWasm);
 }
 
+function betterSqliteAttemptMarker() {
+  return path.join(getRuntimeDir(), ".better-sqlite3-attempt");
+}
+
+function recentlyAttemptedBetterSqlite(now = Date.now()) {
+  try {
+    const at = Number(fs.readFileSync(betterSqliteAttemptMarker(), "utf8").trim());
+    return Number.isFinite(at) && now - at < BETTER_SQLITE_RETRY_COOLDOWN_MS;
+  } catch {
+    return false;
+  }
+}
+
+function markBetterSqliteAttempt(now = Date.now()) {
+  try { fs.writeFileSync(betterSqliteAttemptMarker(), String(now)); } catch {}
+}
+
+function clearBetterSqliteAttempt() {
+  try { fs.rmSync(betterSqliteAttemptMarker(), { force: true }); } catch {}
+}
+
 function ensureSqliteRuntime({ silent = false } = {}) {
   ensureRuntimeDir();
 
@@ -145,18 +172,31 @@ function ensureSqliteRuntime({ silent = false } = {}) {
     if (sqlJsOk) sqlJsOk = isSqlJsWasmValid();
   }
 
+  // Node >= 24 uses built-in node:sqlite (better-sqlite3 SIGSEGVs on Node >= 24).
+  if (shouldSkipBetterSqlite()) {
+    return { betterSqlite: false, nodeSqlite: true, sqlJs: sqlJsOk, skipped: true };
+  }
+
   const needBetterSqlite = !hasModule("better-sqlite3") || !isBetterSqliteBinaryValid();
   if (!needBetterSqlite) {
+    clearBetterSqliteAttempt();
     if (!silent) console.log("✅ SQLite engine ready");
     return { betterSqlite: true, sqlJs: sqlJsOk };
   }
 
+  if (recentlyAttemptedBetterSqlite()) {
+    return { betterSqlite: false, sqlJs: sqlJsOk, deferred: true };
+  }
+
+  markBetterSqliteAttempt();
   // npm injects an implicit `node-gyp rebuild` for any package carrying a
   // binding.gyp, which would demand build tools even though 13.x already bundles
   // the binary — skip scripts so the bundled prebuild is used as-is.
   const ok = npmInstall([`better-sqlite3@${BETTER_SQLITE3_VERSION}`], { optional: true, silent, ignoreScripts: USE_NAPI_BUILD });
+  const ready = ok && hasModule("better-sqlite3") && isBetterSqliteBinaryValid();
+  if (ready) clearBetterSqliteAttempt();
   return {
-    betterSqlite: ok && hasModule("better-sqlite3") && isBetterSqliteBinaryValid(),
+    betterSqlite: ready,
     sqlJs: sqlJsOk,
   };
 }
@@ -173,6 +213,7 @@ function buildEnvWithRuntime(baseEnv = process.env) {
 
 module.exports = {
   ensureSqliteRuntime,
+  shouldSkipBetterSqlite,
   buildEnvWithRuntime,
   getRuntimeDir,
   getRuntimeNodeModules,

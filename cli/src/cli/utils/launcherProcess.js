@@ -130,7 +130,7 @@ function stopRecordedInstance(record, {
   killPid = defaultKillPid,
 } = {}) {
   if (!record) return [];
-  const candidates = [record.serverPid, record.cliPid].filter((pid) => toPid(pid) && pid !== selfPid);
+  const candidates = [...new Set([record.serverPid, record.cliPid].filter((pid) => toPid(pid) && pid !== selfPid))];
   const killed = [];
   for (const pid of candidates) {
     if (!isAlive(pid) || !matchesExe(pid, record.exe)) continue;

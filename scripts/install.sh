@@ -245,10 +245,39 @@ NEW_VERSION=$(node -e '
 step "Installing 9Router $NEW_VERSION"
 
 if [ "$INSTALL_MODE" = "update" ]; then
+  DATA_HOME="${DATA_DIR:-$HOME/.9router}"
+  if [ -f "$DATA_HOME/launcher.pid" ]; then
+    RECORDED_PIDS=$(node -e '
+      const fs = require("fs");
+      const path = require("path");
+      try {
+        const rec = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        const expected = typeof rec.exe === "string" ? rec.exe.trim().toLowerCase() : "";
+        const pids = [...new Set([rec.serverPid, rec.cliPid].filter((p) => Number.isSafeInteger(p) && p > 0))];
+        const matched = pids.filter((p) => {
+          try { process.kill(p, 0); } catch (e) { if (!e || e.code !== "EPERM") return false; }
+          if (!expected) return true;
+          try {
+            const exePath = `/proc/${p}/exe`;
+            if (!fs.existsSync(exePath)) return true;
+            return path.basename(fs.readlinkSync(exePath)).toLowerCase() === expected;
+          } catch {
+            return true;
+          }
+        });
+        if (matched.length) process.stdout.write(matched.join("\n"));
+      } catch {}
+    ' "$DATA_HOME/launcher.pid" 2>/dev/null || true)
+    for pid in $RECORDED_PIDS; do
+      printf 'Stopping running 9Router process %s...\n' "$pid"
+      $SUDO kill "$pid" 2>/dev/null || true
+    done
+  fi
+
   ps -eo pid=,args= 2>/dev/null |
     while read -r pid command_line; do
       case "$command_line" in
-        *"$TARGET/cli.js"*)
+        *"$TARGET/cli.js"*|*"$TARGET/app/custom-server.js"*|*"$TARGET/app/server.js"*)
           printf 'Stopping running 9Router process %s...\n' "$pid"
           $SUDO kill "$pid" 2>/dev/null || true
           ;;

@@ -8,7 +8,7 @@ const net = require("net");
 const os = require("os");
 
 // Poll until the server accepts TCP connections on port, or timeout — avoids blind fixed waits.
-function waitServerReady(port, { timeoutMs = 15000, intervalMs = 150 } = {}) {
+function waitServerReady(port, { timeoutMs = 15000, intervalMs = 50 } = {}) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve) => {
     const tryConnect = () => {
@@ -75,6 +75,12 @@ const {
 } = require("./src/cli/utils/launcherProcess");
 const { ensureSqliteRuntime, buildEnvWithRuntime } = require("./hooks/sqliteRuntime");
 const { ensureTrayRuntime } = require("./hooks/trayRuntime");
+const {
+  isHeadlessLinux,
+  isSupervisedProcess,
+  buildServerNodeArgs,
+  buildServerEnv,
+} = require("./src/cli/utils/serverRuntime");
 const args = process.argv.slice(2);
 
 // Subcommands (`9router xai video …`) run against an already-running gateway
@@ -103,14 +109,6 @@ if (args[0] === "connect" || args[0] === "show") {
     });
   return;
 }
-
-// Self-heal SQLite runtime deps (sql.js + better-sqlite3) into ~/.9router/runtime
-// so the server can resolve them via NODE_PATH. Best-effort — sql.js is required,
-// better-sqlite3 is optional. Logs to stderr only on failure.
-try { ensureSqliteRuntime({ silent: true }); } catch {}
-
-// Self-heal tray runtime (systray for macOS/Linux only). Windows skipped.
-try { ensureTrayRuntime({ silent: true }); } catch {}
 
 // Configuration constants
 const APP_NAME = pkg.name; // Use from package.json
@@ -201,6 +199,22 @@ Commands:
 if (skipUpdate && !trayMode && !process.stdin.isTTY) {
   trayMode = true;
   process.env.TRAY_MODE = "1";
+}
+
+// Self-heal runtime deps after fast CLI flags (--help/--version/subcommands)
+// so non-server invocations stay instant.
+try { ensureSqliteRuntime({ silent: true }); } catch {}
+try { ensureTrayRuntime({ silent: true }); } catch {}
+
+function readStderrTail(logPath, maxLines) {
+  try {
+    if (!fs.existsSync(logPath)) return [];
+    const raw = fs.readFileSync(logPath, "utf8");
+    const lines = raw.split(/\r?\n/).filter(Boolean);
+    return lines.slice(-maxLines);
+  } catch {
+    return [];
+  }
 }
 
 // Always use Node.js runtime with absolute path
@@ -658,29 +672,40 @@ function startServer(updatePromise) {
   let serverStartTime = Date.now();
 
   const CRASH_LOG_LINES = 50;
+  const stderrLogPath = path.join(getAppDataDir(), "server-stderr.log");
   let crashLog = [];
 
-  function spawnServer() {
+  function spawnServer({ forceQuietStdio = false } = {}) {
     serverStartTime = Date.now();
     crashLog = [];
-    const child = spawn(RUNTIME, ["--max-old-space-size=6144", serverPath], {
-      cwd: standaloneDir,
-      stdio: showLog ? "inherit" : ["ignore", "ignore", "pipe"],
-      detached: true,
-      windowsHide: true,
-      env: {
-        ...buildEnvWithRuntime(process.env),
-        PORT: port.toString(),
-        HOSTNAME: host
+    const quiet = !showLog || forceQuietStdio;
+    let stderrFd = null;
+    let stderrDest = "ignore";
+    if (quiet) {
+      try {
+        fs.mkdirSync(getAppDataDir(), { recursive: true });
+        stderrFd = fs.openSync(stderrLogPath, "w");
+        stderrDest = stderrFd;
+      } catch {
+        stderrDest = "ignore";
       }
-    });
-    if (!showLog && child.stderr) {
-      child.stderr.on("data", (data) => {
-        const lines = data.toString().split("\n").filter(Boolean);
-        crashLog.push(...lines);
-        if (crashLog.length > CRASH_LOG_LINES) crashLog = crashLog.slice(-CRASH_LOG_LINES);
-      });
     }
+
+    let child;
+    try {
+      child = spawn(RUNTIME, buildServerNodeArgs(serverPath), {
+        cwd: standaloneDir,
+        stdio: quiet ? ["ignore", "ignore", stderrDest] : "inherit",
+        detached: true,
+        windowsHide: true,
+        env: buildServerEnv(buildEnvWithRuntime(process.env), { port, host }),
+      });
+    } finally {
+      if (stderrFd !== null) {
+        try { fs.closeSync(stderrFd); } catch {}
+      }
+    }
+
     // Lets the next launch stop exactly this instance without a process scan.
     try {
       writePidRecord(launcherPidFile, { cliPid: process.pid, serverPid: child.pid || null, port, exe: path.basename(RUNTIME) });
@@ -747,6 +772,12 @@ function startServer(updatePromise) {
 
   // Initialize tray icon (runs alongside TUI)
   const initTrayIcon = (callbacks = {}) => {
+    if (isHeadlessLinux()) {
+      if (typeof callbacks.onError === "function") {
+        callbacks.onError(new Error("no graphical session (DISPLAY/WAYLAND_DISPLAY unset)"));
+      }
+      return;
+    }
     try {
       const { initTray } = require("./src/cli/tray/tray");
       initTray({
@@ -766,7 +797,7 @@ function startServer(updatePromise) {
     }
   };
 
-  // Tray-only mode: no TUI, just tray icon
+  // Tray-only mode: no TUI, just tray icon (or direct daemon handoff on headless Linux)
   if (trayMode) {
     // Ignore SIGHUP so macOS terminal close doesn't kill the background tray process
     process.removeAllListeners("SIGHUP");
@@ -776,8 +807,33 @@ function startServer(updatePromise) {
     console.log(`Server: http://${displayHost}:${port}`);
 
     bootSpinner.start();
-    waitServerReady(port).then(() => {
+    waitServerReady(port).then((ready) => {
       bootSpinner.stop();
+      if (isHeadlessLinux()) {
+        if (ready && !showLog && !isSupervisedProcess()) {
+          isShuttingDown = true;
+          server.removeAllListeners("close");
+          server.removeAllListeners("error");
+          server.unref();
+          try {
+            writePidRecord(launcherPidFile, {
+              cliPid: server.pid || process.pid,
+              serverPid: server.pid || null,
+              port,
+              exe: path.basename(RUNTIME),
+            });
+          } catch { /* non-fatal */ }
+          console.log(`\n🔔 9Router is running in background (PID: ${server.pid || "unknown"})`);
+          console.log(`   Server: http://${displayHost}:${port}`);
+          console.log(`\n💡 Running standalone without tray/CLI overhead. Run '9router' again to manage or stop it.\n`);
+          process.exit(0);
+          return;
+        }
+        console.log(`\n💡 Headless Linux detected (no tray) — server running (PID: ${server.pid || "unknown"}).`);
+        console.log(`   Dashboard: http://${displayHost}:${port}/dashboard\n`);
+        return;
+      }
+
       // Only claim the tray is running once the tray process actually became
       // ready. Reporting it up front hid every failure (missing
       // libappindicator, EACCES, wrong architecture) behind a success message.
@@ -801,10 +857,15 @@ function startServer(updatePromise) {
   bootSpinner.start();
   waitServerReady(port).then(async () => {
     bootSpinner.stop();
-    // Resolve parallel update check (already running); don't block server start on it.
-    const latestVersion = await latestVersionPromise;
-    // Start tray icon alongside TUI
-    initTrayIcon();
+    // Cap npm registry update lookup so menu renders immediately after server ready.
+    const latestVersion = await Promise.race([
+      latestVersionPromise,
+      new Promise((resolve) => setTimeout(() => resolve(null), 300)),
+    ]);
+    // Start tray icon alongside TUI on graphical environments
+    if (!isHeadlessLinux()) {
+      initTrayIcon();
+    }
 
     try {
       while (true) {
@@ -857,10 +918,55 @@ function startServer(updatePromise) {
             return;
           }
 
-          // Windows/Linux: spawn detached bgProcess (systray works fine in child)
+          if (isHeadlessLinux()) {
+            // Headless Linux has no system tray — keep only custom-server.js running in the
+            // background with zero extra CLI wrapper/tray processes.
+            isShuttingDown = true;
+            server.removeAllListeners("close");
+            server.removeAllListeners("error");
+
+            let bgPid = server.pid || null;
+            if (!showLog) {
+              server.unref();
+              try {
+                writePidRecord(launcherPidFile, {
+                  cliPid: bgPid || process.pid,
+                  serverPid: bgPid,
+                  port,
+                  exe: path.basename(RUNTIME),
+                });
+              } catch { /* non-fatal */ }
+            } else {
+              console.log(`\n⏳ Detaching server into quiet background mode...`);
+              try { if (server.pid) process.kill(server.pid, "SIGKILL"); } catch {}
+              try { if (server.pid) process.kill(-server.pid, "SIGKILL"); } catch {}
+              await waitForPortFree(port, { timeoutMs: PORT_RELEASE_WAIT_MS });
+              const bgServer = spawnServer({ forceQuietStdio: true });
+              bgPid = bgServer.pid || null;
+              await waitServerReady(port, { intervalMs: 50 });
+              bgServer.unref();
+              try {
+                writePidRecord(launcherPidFile, {
+                  cliPid: bgPid || process.pid,
+                  serverPid: bgPid,
+                  port,
+                  exe: path.basename(RUNTIME),
+                });
+              } catch { /* non-fatal */ }
+            }
+
+            console.log(`🔔 9Router is now running in background (PID: ${bgPid || "unknown"})`);
+            console.log(`   Server: http://${displayHost}:${port}`);
+            console.log(`\n💡 Server runs standalone without tray/CLI overhead. Run '9router' again to manage or stop it.\n`);
+            process.exit(0);
+          }
+
+          // Windows/Desktop Linux: spawn detached bgProcess (systray works fine in child)
           console.log(`\n⏳ Starting background process... (tray icon will appear in ~3s)`);
 
-          const bgProcess = spawn(process.execPath, [__filename, "--tray", "--skip-update", "-p", port.toString()], {
+          const bgArgs = [__filename, "--tray", "--skip-update", "-p", port.toString()];
+          if (host !== DEFAULT_HOST) bgArgs.push("-H", host);
+          const bgProcess = spawn(process.execPath, bgArgs, {
             detached: true,
             stdio: "ignore",
             windowsHide: true,
@@ -929,6 +1035,9 @@ function startServer(updatePromise) {
     restartCount++;
     const delay = Math.min(1000 * restartCount, 10000);
     console.error(`\n⚠️  Server exited (code=${code ?? "unknown"}). Restarting in ${delay / 1000}s... (${restartCount}/${MAX_RESTARTS})`);
+    if (!showLog) {
+      crashLog = readStderrTail(stderrLogPath, CRASH_LOG_LINES);
+    }
     if (crashLog.length) {
       console.error("\n--- Server crash log ---");
       crashLog.forEach(l => console.error(l));

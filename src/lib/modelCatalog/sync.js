@@ -307,6 +307,18 @@ function restoreEtag() {
   }
 }
 
+// Defer initial network sync if a fresh current-version catalog is already on disk,
+// avoiding a multi-megabyte JSON fetch/parse spike shortly after every reboot.
+export function computeInitialSyncDelay({ fileVersion, lastSync, now = Date.now() } = {}) {
+  if (fileVersion === CATALOG_VERSION && Number.isFinite(lastSync) && lastSync > 0) {
+    const remaining = SYNC_INTERVAL_MS - (now - lastSync);
+    if (remaining > STARTUP_DELAY_MS) {
+      return remaining;
+    }
+  }
+  return STARTUP_DELAY_MS;
+}
+
 // Schedule the recurring sync. Disable entirely with MODEL_CATALOG_SYNC=off.
 export function startModelCatalogSync() {
   if (timer) return;
@@ -320,7 +332,7 @@ export function startModelCatalogSync() {
     }, delay);
     timer.unref?.();
   };
-  schedule(STARTUP_DELAY_MS);
+  schedule(computeInitialSyncDelay({ fileVersion: state.fileVersion, lastSync: state.lastSync }));
 }
 
 // Discovery is shared by all active connections of the same provider.

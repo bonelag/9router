@@ -3,6 +3,7 @@
 import { PRAGMA_SQL } from "../schema.js";
 
 const CHECKPOINT_INTERVAL_MS = 60 * 1000;
+const MAX_STMT_CACHE = 256;
 
 export async function createNodeSqliteAdapter(filePath) {
   // Suppress "ExperimentalWarning: SQLite is an experimental feature" from node:sqlite.
@@ -26,15 +27,18 @@ export async function createNodeSqliteAdapter(filePath) {
   function prepare(sql) {
     let stmt = stmtCache.get(sql);
     if (!stmt) {
+      if (stmtCache.size >= MAX_STMT_CACHE) {
+        stmtCache.delete(stmtCache.keys().next().value);
+      }
       stmt = db.prepare(sql);
       stmtCache.set(sql, stmt);
     }
     return stmt;
   }
 
-  // Periodic WAL checkpoint to keep -wal/-shm small
+  // Periodic WAL checkpoint + shrink_memory to keep -wal/-shm and page cache small when idle
   const checkpointTimer = setInterval(() => {
-    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch {}
+    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;"); } catch {}
   }, CHECKPOINT_INTERVAL_MS);
   if (typeof checkpointTimer.unref === "function") checkpointTimer.unref();
 

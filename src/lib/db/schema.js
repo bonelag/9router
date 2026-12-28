@@ -5,12 +5,18 @@
 // to bump only skips that backup — it does NOT break the additive auto-sync.
 export const SCHEMA_VERSION = 4;
 
+const parsedCacheKb = parseInt(process.env.NINEROUTER_SQLITE_CACHE_KB || "", 10);
+export const SQLITE_CACHE_KB = Number.isInteger(parsedCacheKb) && parsedCacheKb > 0 ? parsedCacheKb : 8000;
+
+const parsedMmapBytes = parseInt(process.env.NINEROUTER_SQLITE_MMAP_BYTES || "", 10);
+export const SQLITE_MMAP_BYTES = Number.isInteger(parsedMmapBytes) && parsedMmapBytes >= 0 ? parsedMmapBytes : 0;
+
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA temp_store = MEMORY;
-PRAGMA mmap_size = 30000000;
-PRAGMA cache_size = -64000;
+PRAGMA mmap_size = ${SQLITE_MMAP_BYTES};
+PRAGMA cache_size = -${SQLITE_CACHE_KB};
 PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
 `;

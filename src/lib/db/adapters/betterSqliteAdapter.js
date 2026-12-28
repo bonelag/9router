@@ -3,6 +3,7 @@ import { PRAGMA_SQL } from "../schema.js";
 
 // Periodic checkpoint to keep WAL file small (avoid huge -wal/-shm growth)
 const CHECKPOINT_INTERVAL_MS = 60 * 1000;
+const MAX_STMT_CACHE = 256;
 
 export function createBetterSqliteAdapter(filePath) {
   const db = new Database(filePath);
@@ -14,15 +15,19 @@ export function createBetterSqliteAdapter(filePath) {
   function prepare(sql) {
     let stmt = stmtCache.get(sql);
     if (!stmt) {
+      if (stmtCache.size >= MAX_STMT_CACHE) {
+        stmtCache.delete(stmtCache.keys().next().value);
+      }
       stmt = db.prepare(sql);
       stmtCache.set(sql, stmt);
     }
     return stmt;
   }
 
-  // Truncate WAL periodically so file stays small for backup/copy
+  // Truncate WAL periodically and shrink page cache so file + RSS stay small when idle
   const checkpointTimer = setInterval(() => {
     try { db.pragma("wal_checkpoint(TRUNCATE)"); } catch {}
+    try { db.pragma("shrink_memory"); } catch {}
   }, CHECKPOINT_INTERVAL_MS);
   if (typeof checkpointTimer.unref === "function") checkpointTimer.unref();
 

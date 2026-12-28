@@ -17,7 +17,17 @@ beforeAll(async () => {
   await sqliteDb.initDb();
 });
 
-afterAll(() => {
+afterAll(async () => {
+  const state = globalThis._dbAdapter;
+  if (state?.initPromise) {
+    try {
+      await state.initPromise;
+    } catch {}
+  }
+  try {
+    state?.instance?.close?.();
+  } catch {}
+  globalThis._dbAdapter = { instance: null, initPromise: null, logged: false };
   if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
   if (originalDataDir === undefined) delete process.env.DATA_DIR;
   else process.env.DATA_DIR = originalDataDir;
