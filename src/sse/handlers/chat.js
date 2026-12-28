@@ -40,6 +40,7 @@ import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { applyCodexModelMapping } from "@/lib/codexModelMapping.js";
 import { detectClientTool } from "open-sse/utils/clientDetector.js";
 import { CLAUDE_COMPACT_HEADER, CLAUDE_COMPACT_TRIGGERS, isValidClaudeCompactModel } from "@/shared/constants/cliTools.js";
+import { hasDashboardLlmAccess } from "@/lib/auth/dashboardLlmAccess";
 
 function getClaudeCompactModel({ headers, endpoint }, body) {
   const model = headers?.[CLAUDE_COMPACT_HEADER];
@@ -110,13 +111,17 @@ export async function handleChat(request, clientRawRequest = null) {
   const settings = await getSettings();
   if (settings.requireApiKey) {
     if (!apiKey) {
-      log.warn("AUTH", "Missing API key (requireApiKey=true)");
-      return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
-    }
-    const valid = await isValidApiKey(apiKey);
-    if (!valid) {
-      log.warn("AUTH", "Invalid API key (requireApiKey=true)");
-      return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
+      const dashboardAllowed = await hasDashboardLlmAccess(request, { settings });
+      if (!dashboardAllowed) {
+        log.warn("AUTH", "Missing API key (requireApiKey=true)");
+        return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
+      }
+    } else {
+      const valid = await isValidApiKey(apiKey);
+      if (!valid) {
+        log.warn("AUTH", "Invalid API key (requireApiKey=true)");
+        return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
+      }
     }
   }
 

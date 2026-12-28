@@ -590,7 +590,10 @@ export default function BasicChatPageClient() {
       try {
         const [providersRes, modelsRes] = await Promise.all([
           fetch("/api/providers", { cache: "no-store" }),
-          fetch("/v1/models", { cache: "no-store" }),
+          fetch("/v1/models", {
+            cache: "no-store",
+            headers: { "x-9r-dashboard-client": "1" },
+          }),
         ]);
         const providersData = await providersRes.json().catch(() => ({}));
         const modelsData = await modelsRes.json().catch(() => ({}));
@@ -1166,7 +1169,10 @@ export default function BasicChatPageClient() {
 
         const response = await fetch("/api/v1/images/generations", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-9r-dashboard-client": "1",
+          },
           body: JSON.stringify(imageBody),
           signal: abortRef.current.signal,
         });
@@ -1232,6 +1238,7 @@ export default function BasicChatPageClient() {
         headers: {
           "Content-Type": "application/json",
           Accept: "text/event-stream",
+          "x-9r-dashboard-client": "1",
         },
         body: JSON.stringify({
           model: model.requestModel || model.id,

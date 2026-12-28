@@ -3,6 +3,7 @@ import { getSettings, validateApiKey } from "@/lib/localDb";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
 import { isLocalRequest, isLocalhostDashboardRequest } from "@/lib/auth/localRequest";
+import { hasDashboardLlmAccess } from "@/lib/auth/dashboardLlmAccess";
 
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const CLI_TOKEN_SALT = "9r-cli-auth";
@@ -117,7 +118,11 @@ async function hasValidApiKey(request) {
 async function canAccessPublicLlmApi(request) {
   if (isLocalRequest(request)) return true;
   if (await hasValidCliToken(request)) return true;
-  return await hasValidApiKey(request);
+  if (await hasValidApiKey(request)) return true;
+  return await hasDashboardLlmAccess(request, {
+    loadSettings,
+    verifyToken: verifyDashboardAuthToken,
+  });
 }
 
 async function canAccessLocalOnlyRoute(request) {
