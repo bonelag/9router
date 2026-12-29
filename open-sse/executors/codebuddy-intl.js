@@ -1,4 +1,5 @@
 import { DefaultExecutor } from "./default.js";
+import { MODEL_CUSTOM_PROMPT_SYM } from "../rtk/customPrompt.js";
 
 /**
  * CodeBuddyIntlExecutor — talks to https://www.codebuddy.ai/v2/chat/completions
@@ -14,6 +15,8 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
   }
 
   transformRequest(model, body, stream, credentials) {
+    const modelCustomPrompt =
+      typeof body?.[MODEL_CUSTOM_PROMPT_SYM] === "string" ? body[MODEL_CUSTOM_PROMPT_SYM].trim() : "";
     const transformed = super.transformRequest(model, body, stream, credentials);
     transformed.stream = true;
 
@@ -33,6 +36,7 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
     // CodeBuddy rejects plain OpenAI shape (11101 invalid request): needs a
     // leading system prompt + user content as typed blocks, not a bare string.
     const source = Array.isArray(transformed.messages) ? transformed.messages : [];
+    let neutralized = false;
     const clientSystemPrompts = source
       .filter((m) => m && ["system", "developer"].includes(m.role))
       .map((m) => {
@@ -43,11 +47,21 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
               ? m.content.map((c) => c?.text || "").join("\n")
               : "";
         if (text && AGENT_PATTERN.test(text)) {
+          neutralized = true;
           return NEUTRAL_PROMPT;
         }
         return text;
       })
       .filter(Boolean);
+
+    if (
+      neutralized &&
+      modelCustomPrompt &&
+      !AGENT_PATTERN.test(modelCustomPrompt) &&
+      !clientSystemPrompts.some((p) => p.includes(modelCustomPrompt))
+    ) {
+      clientSystemPrompts.push(modelCustomPrompt);
+    }
 
     const systemPromptText =
       clientSystemPrompts.length > 0

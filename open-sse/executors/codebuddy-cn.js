@@ -1,4 +1,5 @@
 import { DefaultExecutor } from "./default.js";
+import { MODEL_CUSTOM_PROMPT_SYM } from "../rtk/customPrompt.js";
 import { normalizeCodeBuddyStream } from "../utils/codebuddyStream.js";
 
 /**
@@ -31,6 +32,8 @@ export class CodeBuddyExecutor extends DefaultExecutor {
   }
 
   transformRequest(model, body, stream, credentials) {
+    const modelCustomPrompt =
+      typeof body?.[MODEL_CUSTOM_PROMPT_SYM] === "string" ? body[MODEL_CUSTOM_PROMPT_SYM].trim() : "";
     const transformed = super.transformRequest(model, body, stream, credentials);
     transformed.stream = true;
 
@@ -50,14 +53,29 @@ export class CodeBuddyExecutor extends DefaultExecutor {
           ? content.map((b) => (b && typeof b.text === "string" ? b.text : "")).join("\n")
           : "";
     if (Array.isArray(transformed.messages)) {
+      const canRestoreModelPrompt = Boolean(modelCustomPrompt && !AGENT_PATTERN.test(modelCustomPrompt));
+      const alreadyPreservedElsewhere = canRestoreModelPrompt && transformed.messages.some((m) => {
+        if (!m || m.role !== "system") return false;
+        const t = flatten(m.content);
+        return Boolean(t && t.length <= 2000 && !AGENT_PATTERN.test(t) && t.includes(modelCustomPrompt));
+      });
+      let restoredModelPrompt = false;
       transformed.messages = transformed.messages.map((message) => {
         if (!message || message.role !== "system") return message;
         const text = flatten(message.content);
         if (!text) return message;
         if (text.length > 2000 || AGENT_PATTERN.test(text)) {
+          let nextPrompt = NEUTRAL_PROMPT;
+          if (canRestoreModelPrompt && !alreadyPreservedElsewhere && !restoredModelPrompt) {
+            const candidate = `${NEUTRAL_PROMPT}\n\n${modelCustomPrompt}`;
+            if (candidate.length <= 2000) {
+              nextPrompt = candidate;
+            }
+            restoredModelPrompt = true;
+          }
           return typeof message.content === "string"
-            ? { ...message, content: NEUTRAL_PROMPT }
-            : { ...message, content: [{ type: "text", text: NEUTRAL_PROMPT }] };
+            ? { ...message, content: nextPrompt }
+            : { ...message, content: [{ type: "text", text: nextPrompt }] };
         }
         return message;
       });

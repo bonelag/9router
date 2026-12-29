@@ -3,11 +3,20 @@ import { FORMATS } from "../translator/formats.js";
 import { ROLE, GEMINI_ROLE } from "../translator/schema/roles.js";
 import { CLAUDE_BLOCK, OPENAI_BLOCK, RESPONSES_ITEM } from "../translator/schema/blocks.js";
 
+export const MODEL_CUSTOM_PROMPT_SYM = Symbol.for("9router.modelCustomPrompt");
+
 export function injectCustomPrompt(body, format, text, pairs) {
   const hasSystem = typeof text === "string" && !!text.trim();
   const applied = pairs?.length && injectCustomPairs(body, format, pairs, hasSystem ? text : "");
   if (!hasSystem) return !!applied;
   if (applied && body?.conversationState?.currentMessage?.userInputMessage) return true;
+  if (
+    (format === FORMATS.OPENAI_RESPONSES || format === FORMATS.CODEX) &&
+    typeof body?.input === "string" &&
+    body.instructions === undefined
+  ) {
+    body.instructions = "";
+  }
   if (format === FORMATS.COMMANDCODE && body?.params) {
     injectSystemPrompt(body.params, FORMATS.CLAUDE, text);
   } else {

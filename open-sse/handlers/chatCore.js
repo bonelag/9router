@@ -25,7 +25,7 @@ import { dedupeTools } from "../utils/toolDeduper.js";
 import { takeRenamedToolNames } from "../utils/opencodeFingerprint.js";
 import { injectCaveman } from "../rtk/caveman.js";
 import { injectPonytail } from "../rtk/ponytail.js";
-import { injectCustomPrompt } from "../rtk/customPrompt.js";
+import { injectCustomPrompt, MODEL_CUSTOM_PROMPT_SYM } from "../rtk/customPrompt.js";
 import { applyReaAllow } from "../translator/concerns/systemPrompt.js";
 import { compressMessages, formatRtkLog } from "../rtk/index.js";
 import { compressWithHeadroom, formatHeadroomLog, formatHeadroomSizeLog, isHeadroomPhantomSavings } from "../rtk/headroom.js";
@@ -107,6 +107,9 @@ function clonePromptTargets(body) {
   }
   if (copy.request && typeof copy.request === "object") {
     copy.request = clonePromptTargets(copy.request);
+  }
+  if (copy.params && typeof copy.params === "object") {
+    copy.params = clonePromptTargets(copy.params);
   }
   if (copy.conversationState && typeof copy.conversationState === "object") {
     copy.conversationState = {
@@ -489,6 +492,11 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   if (modelCustomPromptEnabled && modelCustomPrompt.trim()) {
     translatedBody = clonePromptTargets(translatedBody);
     if (injectCustomPrompt(translatedBody, finalFormat, modelCustomPrompt)) {
+      Object.defineProperty(translatedBody, MODEL_CUSTOM_PROMPT_SYM, {
+        value: modelCustomPrompt.trim(),
+        enumerable: false,
+        configurable: true,
+      });
       xf.push(`MODELPROMPT:${modelCustomPrompt.trim().length}c`);
     }
   }

@@ -706,6 +706,48 @@ export class CodexExecutor extends BaseExecutor {
           prefix.push({ type: "message", role: "developer", content: [{ type: "input_text", text: instructions }] });
         }
         input.unshift(...prefix);
+      } else {
+        const extraInstructions = typeof body.instructions === "string" ? body.instructions.trim() : "";
+        if (extraInstructions) {
+          const devIdx = input.findIndex(
+            (item) => item && (item.type === "message" || !item.type) && (item.role === "developer" || item.role === "system")
+          );
+          if (devIdx >= 0) {
+            const target = {
+              ...input[devIdx],
+              ...(Array.isArray(input[devIdx].content)
+                ? { content: input[devIdx].content.map((p) => (p && typeof p === "object" ? { ...p } : p)) }
+                : {}),
+            };
+            if (typeof target.content === "string") {
+              if (!target.content.includes(extraInstructions)) {
+                target.content = target.content.trim()
+                  ? `${target.content}\n\n${extraInstructions}`
+                  : extraInstructions;
+              }
+            } else if (Array.isArray(target.content)) {
+              const alreadyPresent = target.content.some(
+                (p) => typeof p?.text === "string" && p.text.includes(extraInstructions)
+              );
+              if (!alreadyPresent) {
+                target.content.push({ type: "input_text", text: extraInstructions });
+              }
+            } else {
+              target.content = [{ type: "input_text", text: extraInstructions }];
+            }
+            input[devIdx] = target;
+          } else {
+            let insertAt = 0;
+            for (let i = 0; i < input.length; i++) {
+              if (input[i]?.type === "additional_tools") insertAt = i + 1;
+            }
+            input.splice(insertAt, 0, {
+              type: "message",
+              role: "developer",
+              content: [{ type: "input_text", text: extraInstructions }],
+            });
+          }
+        }
       }
       body.input = input;
       body.instructions = "";

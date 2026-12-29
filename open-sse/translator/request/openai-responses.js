@@ -420,18 +420,15 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
     store: false
   };
 
-  // Extract system message as instructions
-  let hasSystemMessage = false;
+  // Extract system/developer messages as instructions (concatenate multiple entries)
+  const systemParts = [];
   const messages = body.messages || [];
 
   for (const msg of messages) {
     if (msg.role === ROLE.SYSTEM || msg.role === ROLE.DEVELOPER) {
-      // Use the first instruction-bearing message as instructions.
       // OpenAI recommends role="developer" for GPT-5/Codex as the system-level prompt.
-      if (!hasSystemMessage) {
-        result.instructions = extractInstructionsText(msg.content);
-        hasSystemMessage = true;
-      }
+      const text = extractInstructionsText(msg.content);
+      if (text) systemParts.push(text);
       continue; // Skip instruction messages in input
     }
 
@@ -503,9 +500,7 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
   }
 
   // If no system message, leave instructions empty (will be filled by executor)
-  if (!hasSystemMessage) {
-    result.instructions = "";
-  }
+  result.instructions = systemParts.join("\n\n");
 
   // Convert tools format
   if (body.tools && Array.isArray(body.tools)) {

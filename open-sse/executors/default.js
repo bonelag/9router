@@ -178,6 +178,7 @@ export class DefaultExecutor extends BaseExecutor {
       // Last-line body sanitizer for third-party Anthropic Messages gateways.
       // Covers passthrough/legacy paths that skip prepareClaudeRequest.
       this.sanitizeAnthropicCompatibleBody(transformed, credentials);
+      transformed = this.normalizeOpenAICompatibleResponsesBody(transformed, credentials);
     }
 
     // Fingerprint work must happen on the final business body: token savers,
@@ -281,6 +282,83 @@ export class DefaultExecutor extends BaseExecutor {
     if (body.metadata) delete body.metadata;
 
     return body;
+  }
+
+  // Many third-party OpenAI-compatible /responses relays (e.g. New-API/Agent Router)
+  // drop or ignore top-level `instructions` on non-OpenAI upstream channels while
+  // reliably honoring a leading role=system message inside `input[]`.
+  normalizeOpenAICompatibleResponsesBody(body, credentials) {
+    if (
+      !this.provider?.startsWith?.("openai-compatible-") ||
+      !body ||
+      typeof body !== "object" ||
+      resolveOpenAICompatibleApiType(this.provider, credentials) !== "responses" ||
+      body.previous_response_id ||
+      body.conversation
+    ) {
+      return body;
+    }
+
+    const baseUrl = String(credentials?.providerSpecificData?.baseUrl || "").toLowerCase();
+    if (baseUrl.includes("api.openai.com")) return body;
+
+    const rawInstructions = typeof body.instructions === "string" ? body.instructions.trim() : "";
+    if (!rawInstructions) return body;
+
+    let input;
+    if (Array.isArray(body.input)) {
+      input = body.input.map((item) => (
+        item && typeof item === "object"
+          ? {
+              ...item,
+              ...(Array.isArray(item.content)
+                ? { content: item.content.map((part) => (part && typeof part === "object" ? { ...part } : part)) }
+                : {}),
+            }
+          : item
+      ));
+    } else if (typeof body.input === "string") {
+      input = [{ type: "message", role: "user", content: [{ type: "input_text", text: body.input }] }];
+    } else {
+      return body;
+    }
+
+    const existingIdx = input.findIndex(
+      (item) =>
+        item &&
+        (item.type === "message" || !item.type) &&
+        (item.role === "system" || item.role === "developer")
+    );
+
+    if (existingIdx >= 0) {
+      const target = input[existingIdx];
+      if (typeof target.content === "string") {
+        if (!target.content.includes(rawInstructions)) {
+          target.content = target.content.trim()
+            ? `${rawInstructions}\n\n${target.content}`
+            : rawInstructions;
+        }
+      } else if (Array.isArray(target.content)) {
+        const alreadyPresent = target.content.some(
+          (part) => typeof part?.text === "string" && part.text.includes(rawInstructions)
+        );
+        if (!alreadyPresent) {
+          target.content.unshift({ type: "input_text", text: rawInstructions });
+        }
+      } else {
+        target.content = [{ type: "input_text", text: rawInstructions }];
+      }
+    } else {
+      input.unshift({
+        type: "message",
+        role: "system",
+        content: [{ type: "input_text", text: rawInstructions }],
+      });
+    }
+
+    const next = { ...body, input };
+    delete next.instructions;
+    return next;
   }
 
   applyNousAttribution(model, body, stream, credentials) {
