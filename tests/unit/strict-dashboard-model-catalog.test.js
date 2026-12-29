@@ -378,6 +378,71 @@ describe("Strict Dashboard-authoritative model catalog policy", () => {
     expect((PROVIDER_MODELS.oc || []).length).toBeGreaterThan(0);
   });
 
+  it("enforces exact 1-to-1 parity between /v1/models and Basic Chat for enabled no-auth OpenCode models", async () => {
+    dbState.disabledModels = {
+      "edge-tts": ["*"],
+      "google-tts": ["*"],
+      "local-device": ["*"],
+      searxng: ["*"],
+      // Keep only deepseek-v4.1-flash-free enabled on opencode
+      oc: [
+        "muse-spark-1.2-contributor-free",
+        "muse-spark-1.3-contributor-free",
+        "union-alpha",
+        "jev-1.13-free",
+      ],
+    };
+    dbState.customModels = [
+      { providerAlias: "oc", id: "deepseek-v4.1-flash-free", type: "llm" },
+    ];
+
+    // 1. Standalone (zero stored provider connections)
+    const soloV1Body = await (await getV1Models(new Request("http://localhost/v1/models"))).json();
+    expect(soloV1Body.data.map((m) => m.id)).toEqual(["oc/deepseek-v4.1-flash-free"]);
+
+    const soloChatGroups = buildBasicChatProviderGroups(dbState.providerConnections, soloV1Body.data);
+    expect(soloChatGroups).toHaveLength(1);
+    expect(soloChatGroups[0].providerId).toBe("opencode");
+    expect(soloChatGroups[0].models.map((m) => m.id)).toEqual(["oc/deepseek-v4.1-flash-free"]);
+
+    // 2. Alongside custom provider connections
+    dbState.providerNodes = [
+      { id: RV_NODE_ID, type: "openai-compatible", name: "River", prefix: "rv" },
+    ];
+    dbState.providerConnections = [
+      {
+        id: "conn-rv",
+        provider: RV_NODE_ID,
+        isActive: true,
+        apiKey: "sk-rv",
+        providerSpecificData: { prefix: "rv", nodeName: "River", baseUrl: "https://river.example/v1" },
+      },
+    ];
+    dbState.customModels.push({ providerAlias: RV_NODE_ID, id: "zai-org/GLM-5.4", type: "llm" });
+
+    const mixedV1Body = await (await getV1Models(new Request("http://localhost/v1/models"))).json();
+    expect(mixedV1Body.data.map((m) => m.id).sort()).toEqual([
+      "oc/deepseek-v4.1-flash-free",
+      "rv/zai-org/GLM-5.4",
+    ]);
+
+    const mixedChatGroups = buildBasicChatProviderGroups(dbState.providerConnections, mixedV1Body.data);
+    expect(mixedChatGroups.flatMap((g) => g.models.map((m) => m.id)).sort()).toEqual([
+      "oc/deepseek-v4.1-flash-free",
+      "rv/zai-org/GLM-5.4",
+    ]);
+
+    // 3. Disabling oc/deepseek-v4.1-flash-free removes it from both /v1/models and Basic Chat
+    dbState.disabledModels.oc.push("deepseek-v4.1-flash-free");
+    const afterDisableV1Body = await (await getV1Models(new Request("http://localhost/v1/models"))).json();
+    expect(afterDisableV1Body.data.map((m) => m.id)).toEqual(["rv/zai-org/GLM-5.4"]);
+
+    const afterDisableChatGroups = buildBasicChatProviderGroups(dbState.providerConnections, afterDisableV1Body.data);
+    expect(afterDisableChatGroups.flatMap((g) => g.models.map((m) => m.id))).toEqual([
+      "rv/zai-org/GLM-5.4",
+    ]);
+  });
+
   it("enforces source-level regression guards so future merges cannot re-introduce auto-fetching", () => {
     const readRel = (rel) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), "utf8");
 

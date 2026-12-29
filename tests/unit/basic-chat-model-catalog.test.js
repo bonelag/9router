@@ -15,7 +15,7 @@ describe("Basic Chat gateway model catalog", () => {
   it("loads models only from the 9Router catalog endpoint", () => {
     const source = readFileSync(BASIC_CHAT_PAGE, "utf8");
 
-    expect(source).toContain('fetch("/v1/models", { cache: "no-store" })');
+    expect(source).toMatch(/fetch\(["']\/v1\/models["']\s*,\s*\{[\s\S]*?cache:\s*["']no-store["'][\s\S]*?\}\)/);
     expect(source).not.toContain('/api/providers/${connection.id}/models');
     expect(source).not.toContain('fetch("/api/models/alias"');
     expect(source).not.toContain('fetch("/api/models/custom"');
@@ -96,5 +96,59 @@ describe("Basic Chat gateway model catalog", () => {
       requestModel: "gpt-6.1-sol",
       displayModel: "gpt-6.1-sol",
     });
+  });
+
+  it("includes enabled no-auth providers such as OpenCode Free even without stored connections", () => {
+    const catalogModels = [
+      { id: "oc/deepseek-v4.1-flash-free", owned_by: "oc" },
+    ];
+
+    const standaloneGroups = buildBasicChatProviderGroups([], catalogModels);
+    expect(standaloneGroups).toHaveLength(1);
+    expect(standaloneGroups[0]).toMatchObject({
+      providerId: "opencode",
+      providerName: "OpenCode Free",
+    });
+    expect(standaloneGroups[0].models.map((m) => m.id)).toEqual([
+      "oc/deepseek-v4.1-flash-free",
+    ]);
+
+    const mixedGroups = buildBasicChatProviderGroups(
+      [
+        {
+          id: "rv-conn",
+          provider: "openai-compatible-chat-rv",
+          name: "River",
+          providerSpecificData: { prefix: "rv", nodeName: "River" },
+        },
+      ],
+      [
+        { id: "rv/zai-org/GLM-5.4", owned_by: "rv" },
+        { id: "oc/deepseek-v4.1-flash-free", owned_by: "oc" },
+      ],
+    );
+    expect(mixedGroups.map((group) => group.providerId)).toEqual([
+      "opencode",
+      "openai-compatible-chat-rv",
+    ]);
+  });
+
+  it("does not create empty no-auth groups, excludes deactivated or hidden no-auth providers, and keeps non-noAuth unconnected providers hidden", () => {
+    const groups = buildBasicChatProviderGroups(
+      [
+        {
+          id: "oc-disabled",
+          provider: "opencode",
+          isActive: false,
+        },
+      ],
+      [
+        { id: "oc/deepseek-v4.1-flash-free", owned_by: "oc" },
+        { id: "dv/swe-1.6", owned_by: "dv" },
+        { id: "gpt-6.1-sol", owned_by: "codex" },
+      ],
+    );
+
+    expect(groups).toEqual([]);
   });
 });

@@ -605,30 +605,28 @@ export default function BasicChatPageClient() {
           throw new Error(textValue(modelsData?.error?.message || modelsData?.error) || "Failed to load 9Router models.");
         }
 
-        const connections = Array.isArray(providersData.connections)
-          ? providersData.connections.filter((connection) => connection?.isActive !== false)
+        const allConnections = Array.isArray(providersData.connections)
+          ? providersData.connections
           : [];
-
-        if (connections.length === 0) {
-          if (!cancelled) {
-            setProviderGroups([]);
-            setLoadError("No providers connected yet.");
-          }
-          return;
-        }
+        const activeConnections = allConnections.filter((connection) => connection?.isActive !== false);
 
         // /v1/models is the authoritative catalog. It already applies 9Router's
         // provider availability, enabled/disabled, deleted, alias, custom-model,
-        // and live-catalog rules, so Basic Chat must not query providers individually.
+        // and live-catalog rules (including no-auth providers like OpenCode Free),
+        // so Basic Chat must not query providers individually.
         const normalized = buildBasicChatProviderGroups(
-          connections,
+          allConnections,
           parseBasicChatModelsPayload(modelsData),
         );
 
         if (!cancelled) {
           setProviderGroups(normalized);
           if (normalized.length === 0) {
-            setLoadError("Providers connected but no models available.");
+            setLoadError(
+              activeConnections.length === 0
+                ? "No providers connected yet."
+                : "Providers connected but no models available.",
+            );
           }
         }
       } catch (error) {

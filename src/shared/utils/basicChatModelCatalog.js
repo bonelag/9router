@@ -4,6 +4,7 @@ import {
   isAnthropicCompatibleProvider,
   isOpenAICompatibleProvider,
 } from "@/shared/constants/providers";
+import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import {
   findModelName,
@@ -118,13 +119,13 @@ export function parseBasicChatModelsPayload(data) {
 }
 
 export function buildBasicChatProviderGroups(connections, catalogModels) {
+  const rawConnections = Array.isArray(connections) ? connections : [];
+  const deactivatedProviders = getDeactivatedProviderIds(rawConnections);
   const providerMap = new Map();
   const aliasToGroup = new Map();
 
-  for (const connection of Array.isArray(connections) ? connections : []) {
-    if (!connection || connection.isActive === false) continue;
-    const providerId = connection.provider || connection.id;
-    if (!providerId) continue;
+  const ensureProviderGroup = (providerId, connection = null) => {
+    if (!providerId) return null;
 
     let group = providerMap.get(providerId);
     if (!group) {
@@ -139,10 +140,32 @@ export function buildBasicChatProviderGroups(connections, catalogModels) {
       providerMap.set(providerId, group);
     }
 
-    group.connections.push(connection);
+    if (connection) group.connections.push(connection);
     for (const alias of getCatalogAliases(connection, providerId)) {
       group.catalogAliases.add(alias);
       if (!aliasToGroup.has(alias)) aliasToGroup.set(alias, group);
+    }
+    return group;
+  };
+
+  for (const connection of rawConnections) {
+    if (!connection || connection.isActive === false) continue;
+    const providerId = connection.provider || connection.id;
+    ensureProviderGroup(providerId, connection);
+  }
+
+  for (const [providerId, provider] of Object.entries(AI_PROVIDERS || {})) {
+    if (
+      provider?.noAuth &&
+      !provider?.hidden &&
+      !deactivatedProviders.has(providerId) &&
+      !providerMap.has(providerId)
+    ) {
+      ensureProviderGroup(providerId, {
+        id: "noauth",
+        provider: providerId,
+        isActive: true,
+      });
     }
   }
 
