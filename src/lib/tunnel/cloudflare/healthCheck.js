@@ -18,12 +18,24 @@ export async function probeUrlAlive(url) {
   }
 }
 
-export async function waitForHealth(url, cancelToken = { cancelled: false }) {
+export async function waitForHealth(
+  url,
+  cancelToken = { cancelled: false },
+  { timeoutMs = HEALTH_CHECK.timeoutMs, isAlive = null } = {},
+) {
   const start = Date.now();
-  while (Date.now() - start < HEALTH_CHECK.timeoutMs) {
+  while (Date.now() - start < timeoutMs) {
     if (cancelToken.cancelled) throw new Error("cancelled");
+    if (typeof isAlive === "function" && !isAlive()) {
+      throw new Error("cloudflared exited before tunnel became reachable");
+    }
     if (await probeUrlAlive(url)) return true;
+    if (Date.now() - start >= timeoutMs) break;
     await new Promise((r) => setTimeout(r, HEALTH_CHECK.intervalMs));
+    if (cancelToken.cancelled) throw new Error("cancelled");
+    if (typeof isAlive === "function" && !isAlive()) {
+      throw new Error("cloudflared exited before tunnel became reachable");
+    }
   }
-  throw new Error(`Health check timeout after ${HEALTH_CHECK.timeoutMs}ms`);
+  throw new Error(`Health check timeout after ${timeoutMs}ms`);
 }

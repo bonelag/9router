@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { disableTunnel } from "@/lib/tunnel";
 import { getSettings } from "@/lib/localDb";
 import { configureTunnelMonitoring } from "@/shared/services/initializeApp";
+import { clearTunnelStatusCache } from "../statusCache.js";
 
 export async function POST() {
   try {
     const result = await disableTunnel();
+    clearTunnelStatusCache();
     getSettings()
       .then(configureTunnelMonitoring)
       .catch((error) => console.warn("Tunnel monitor update failed:", error.message));

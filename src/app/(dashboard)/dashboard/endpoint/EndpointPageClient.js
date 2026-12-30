@@ -320,47 +320,6 @@ export default function APIPageClient({ machineId }) {
   };
 
   // --- Cloudflare Tunnel handlers
-  // Ping tunnel health until reachable. Race multiple URLs (shortlink + direct) — 1 OK is enough.
-  const pingTunnelHealth = async (...urls) => {
-    setTunnelLoading(true);
-    setTunnelProgress("Waiting for tunnel ready...");
-    const targets = urls.filter(Boolean).map((u) => `${u}/api/health`);
-    const start = Date.now();
-    while (Date.now() - start < TUNNEL_PING_MAX_MS) {
-      await new Promise((r) => setTimeout(r, TUNNEL_PING_INTERVAL_MS));
-      const ok = await Promise.any(targets.map(async (h) => {
-        const p = await fetch(h, { mode: "cors", cache: "no-store" });
-        if (p.ok) return true;
-        throw new Error("not ready");
-      })).catch(() => false);
-      if (ok) {
-        setTunnelEnabled(true);
-        setTunnelLoading(false);
-        setTunnelProgress("");
-        return true;
-      }
-      // Every 5 pings (~10s), check if backend process still alive
-      if ((Date.now() - start) % 10000 < TUNNEL_PING_INTERVAL_MS) {
-        try {
-          const statusRes = await fetch("/api/tunnel/status");
-          if (statusRes.ok) {
-            const status = await statusRes.json();
-            if (!status.tunnel?.enabled) {
-              setTunnelStatus({ type: "error", message: "Tunnel process stopped unexpectedly." });
-              setTunnelLoading(false);
-              setTunnelProgress("");
-              return false;
-            }
-          }
-        } catch { /* ignore */ }
-      }
-    }
-    setTunnelStatus({ type: "error", message: "Tunnel created but not reachable. Please try again." });
-    setTunnelLoading(false);
-    setTunnelProgress("");
-    return false;
-  };
-
   const handleEnableTunnel = async () => {
     setShowEnableTunnelModal(false);
     setTunnelLoading(true);
@@ -402,9 +361,20 @@ export default function APIPageClient({ machineId }) {
         return;
       }
 
+      const publicUrl = data.publicUrl || url;
       setTunnelUrl(url);
-      setTunnelPublicUrl(data.publicUrl || "");
-      await pingTunnelHealth(data.publicUrl, url);
+      setTunnelPublicUrl(publicUrl);
+      setTunnelEnabled(true);
+      if (data.healthy === true) {
+        tunnelClientReachableRef.current = true;
+        tunnelMissRef.current = 0;
+        tunnelEverReachableRef.current = true;
+        setTunnelEverReachable(true);
+        setTunnelReachable(true);
+      } else {
+        tunnelClientReachableRef.current = false;
+        setTunnelReachable(false);
+      }
     } catch (error) {
       setTunnelStatus({ type: "error", message: error.message });
     } finally {
@@ -423,6 +393,8 @@ export default function APIPageClient({ machineId }) {
       if (res.ok) {
         setTunnelEnabled(false);
         setTunnelUrl("");
+        setTunnelPublicUrl("");
+        setTunnelReachable(false);
         setShowDisableTunnelModal(false);
         setTunnelStatus({ type: "success", message: "Tunnel disabled" });
       } else {
@@ -882,9 +854,18 @@ export default function APIPageClient({ machineId }) {
             <span className={`flex h-9 shrink-0 items-center text-xs font-mono min-w-[88px] ${
               tunnelEnabled ? "text-primary" : "text-text-muted"
             }`}>Tunnel</span>
-            {tunnelEnabled && !tunnelLoading && tunnelReachable ? (
+            {tunnelEnabled && !tunnelLoading && (tunnelPublicUrl || tunnelUrl) ? (
               <>
                 <Input value={`${tunnelPublicUrl || tunnelUrl}/v1`} readOnly aria-label="Tunnel endpoint URL" className="flex-1 font-mono text-sm" inputClassName="h-9 py-0" />
+                {!tunnelReachable ? (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-300/60 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:border-amber-700/60 dark:text-amber-400"
+                    title="Waiting for Cloudflare DNS propagation"
+                  >
+                    <span className="material-symbols-outlined animate-spin text-[12px]">progress_activity</span>
+                    {tunnelEverReachable ? "Reconnecting" : "DNS warming up"}
+                  </span>
+                ) : null}
                 <button
                   type="button"
                   aria-label="Copy tunnel URL"
@@ -901,7 +882,7 @@ export default function APIPageClient({ machineId }) {
                   <span className="material-symbols-outlined text-[18px]">power_settings_new</span>
                 </button>
               </>
-            ) : tunnelEnabled && !tunnelLoading && !tunnelReachable ? (
+            ) : tunnelEnabled && !tunnelLoading ? (
               <>
                 <div className="flex h-9 flex-1 items-center gap-2 rounded-lg border border-amber-300 bg-amber-500/5 px-3 text-sm text-amber-600 dark:border-amber-800 dark:text-amber-400">
                   <span className="material-symbols-outlined animate-spin text-sm">progress_activity</span>

@@ -1,9 +1,8 @@
-// Cloudflare quick tunnel: DNS propagates fast, short timeouts OK
+// Direct cloudflared quick tunnel health-check timings
 export const HEALTH_CHECK = {
-  intervalMs: 2000,
-  timeoutMs: 60000,
-  fetchTimeoutMs: 5000,
-  dnsTimeoutMs: 2000,
+  intervalMs: 350,
+  enableTimeoutMs: 2500,
+  timeoutMs: 30000,
+  fetchTimeoutMs: 3000,
+  dnsTimeoutMs: 1200,
 };
-
-export const WORKER_URL = process.env.TUNNEL_WORKER_URL || "https://abc-tunnel.us";

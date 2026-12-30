@@ -307,8 +307,17 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate) {
 
   return new Promise((resolve, reject) => {
     let resolved = false;
+    let pendingUrl = null;
+    let registerTimer = null;
     // Keep a small tail of raw cloudflared logs to surface real failure causes
     let logTail = "";
+
+    const clearRegisterTimer = () => {
+      if (registerTimer) {
+        clearTimeout(registerTimer);
+        registerTimer = null;
+      }
+    };
 
     function getQuickTunnelUrlFromLog(message) {
       // cloudflared logs may contain "api.trycloudflare.com" as well,
@@ -329,31 +338,45 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate) {
     const timeout = setTimeout(() => {
       if (resolved) return;
       resolved = true;
+      clearRegisterTimer();
       cleanup();
       reject(new Error(`Quick tunnel timed out. Last log: ${logTail.slice(-800) || "(empty)"}`));
     }, 90000);
 
     let lastUrl = null;
 
+    const finishResolve = () => {
+      if (resolved || !pendingUrl) return;
+      resolved = true;
+      lastUrl = pendingUrl;
+      clearTimeout(timeout);
+      clearRegisterTimer();
+      cleanup();
+      console.log(`[Tunnel] cloudflared URL: ${pendingUrl}`);
+      resolve({ child, tunnelUrl: pendingUrl });
+    };
+
     const handleLog = (data) => {
       const msg = data.toString();
       logTail = (logTail + msg).slice(-4000);
       const tunnelUrl = getQuickTunnelUrlFromLog(msg);
-      if (!tunnelUrl) return;
 
       if (!resolved) {
-        // First URL — resolve the promise, do NOT call onUrlUpdate (caller handles initial register)
-        resolved = true;
-        lastUrl = tunnelUrl;
-        clearTimeout(timeout);
-        cleanup();
-        console.log(`[Tunnel] cloudflared URL: ${tunnelUrl}`);
-        resolve({ child, tunnelUrl });
+        if (tunnelUrl && !pendingUrl) {
+          pendingUrl = tunnelUrl;
+        }
+        if (pendingUrl && (/Registered tunnel connection/.test(msg) || /Registered tunnel connection/.test(logTail))) {
+          finishResolve();
+          return;
+        }
+        if (pendingUrl && !registerTimer) {
+          registerTimer = setTimeout(finishResolve, 3000);
+        }
         return;
       }
 
       // URL changed after initial connect — notify caller to re-register
-      if (tunnelUrl !== lastUrl) {
+      if (tunnelUrl && tunnelUrl !== lastUrl) {
         console.log(`[Tunnel] cloudflared URL changed: ${tunnelUrl}`);
         lastUrl = tunnelUrl;
         if (onUrlUpdate) onUrlUpdate(tunnelUrl);
@@ -367,6 +390,7 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate) {
       if (resolved) return;
       resolved = true;
       clearTimeout(timeout);
+      clearRegisterTimer();
       cleanup();
       reject(err);
     });
@@ -378,6 +402,7 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate) {
       if (intentionalKill) {
         intentionalKill = false;
         clearTimeout(timeout);
+        clearRegisterTimer();
         cleanup();
         if (!resolved) { resolved = true; reject(new Error("cloudflared killed")); }
         return;
@@ -386,6 +411,7 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate) {
       if (!resolved) {
         resolved = true;
         clearTimeout(timeout);
+        clearRegisterTimer();
         cleanup();
         const tail = logTail.slice(-600).trim() || "(empty)";
         if (code === 1) {
@@ -409,6 +435,14 @@ function killCloudflaredByPort(port) {
   if (!port) return;
   try {
     if (IS_WINDOWS) {
+      const listOut = execSync('tasklist /FI "IMAGENAME eq cloudflared.exe" /FO CSV /NH', {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 2000,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      if (!/cloudflared\.exe/i.test(listOut)) return;
+
       const psCmd = `Get-CimInstance Win32_Process -Filter \\"Name='cloudflared.exe'\\" | Where-Object { $_.CommandLine -match ':${port}(\\D|$)' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`;
       execSync(`${POWERSHELL_HIDDEN_COMMAND} "${psCmd}"`, { stdio: "ignore", windowsHide: true });
     } else {
@@ -418,8 +452,8 @@ function killCloudflaredByPort(port) {
 }
 
 export function killCloudflared(localPort) {
-  intentionalKill = true;
   if (cloudflaredProcess) {
+    intentionalKill = true;
     try {
       cloudflaredProcess.kill();
     } catch (e) { /* ignore */ }
