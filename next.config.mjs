@@ -45,6 +45,7 @@ const nextConfig = {
   outputFileTracingExcludes: {
     "*": [
       "./gitbook/**/*",
+      "./rust/**/*",
       ...(process.platform === "win32" ? [`${homeDir}/**`] : [])
     ]
   },
@@ -74,7 +75,7 @@ const nextConfig = {
     config.watchOptions = {
       ...config.watchOptions,
       aggregateTimeout: 300,
-      ignored: /[\\/](node_modules|\.git|logs|\.next|\.next-cli-build|gitbook|cli|open-sse\.old|tests|docs)[\\/]/,
+      ignored: /[\\/](node_modules|\.git|logs|\.next|\.next-cli-build|gitbook|rust|cli|open-sse\.old|tests|docs)[\\/]/,
     };
     return config;
   },
