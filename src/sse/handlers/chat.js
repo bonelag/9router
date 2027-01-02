@@ -13,7 +13,8 @@ import { getCombos } from "@/lib/db/index.js";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { getModelOverride } from "@/lib/modelOverridesDb";
-import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
+import { fetch as directFetch } from "undici";
+import { approvedHeadroomUrl } from "@/lib/db/repos/settingsRepo.js";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
@@ -358,6 +359,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
 
     // Use shared chatCore
     const chatSettings = await getSettings();
+    const headroomUrl = chatSettings.headroomEnabled ? await approvedHeadroomUrl(chatSettings.headroomUrl) : null;
     const { active, presets } = chatSettings.customPromptConfig || {};
     const promptPreset = chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
@@ -379,8 +381,9 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
       apiKey,
       ccFilterNaming: !!chatSettings.ccFilterNaming,
       rtkEnabled: !!chatSettings.rtkEnabled,
-      headroomEnabled: !!chatSettings.headroomEnabled,
-      headroomUrl: chatSettings.headroomUrl || DEFAULT_HEADROOM_URL,
+      headroomEnabled: !!headroomUrl,
+      headroomUrl,
+      headroomFetch: directFetch,
       headroomCompressUserMessages: !!chatSettings.headroomCompressUserMessages,
       headroomTimeoutMs: chatSettings.headroomTimeoutMs,
       cavemanEnabled: !!chatSettings.cavemanEnabled,

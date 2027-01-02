@@ -10,19 +10,14 @@ import {
   verifyDashboardPassword,
 } from "@/lib/auth/dashboardSession";
 import { isLocalhostDashboardRequest } from "@/lib/auth/localRequest";
+import { hasValidCliToken } from "@/dashboardGuard";
 
 export const dynamic = "force-dynamic";
 
-const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const PASSWORD_HEADER = "x-9r-password";
 
-// CLI token requests are already trusted (local machine); skip password re-auth.
-function isCliRequest(request) {
-  return Boolean(request.headers.get(CLI_TOKEN_HEADER));
-}
-
 async function canExportDatabaseWithoutPassword(request) {
-  if (isCliRequest(request)) return true;
+  if (await hasValidCliToken(request)) return true;
   if (isLocalhostDashboardRequest(request)) return true;
   const token = extractDashboardAuthToken(request);
   if (token && (await verifyDashboardAuthToken(token))) return true;
@@ -47,11 +42,12 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
+    const cli = await hasValidCliToken(request);
     const body = await request.json();
     const authPassword =
       (body && typeof body === "object" && !Array.isArray(body) ? body.password : undefined) ??
       request.headers.get(PASSWORD_HEADER);
-    if (!isCliRequest(request) && !(await verifyDashboardPassword(authPassword))) {
+    if (!cli && !(await verifyDashboardPassword(authPassword))) {
       return NextResponse.json({ error: "Invalid password" }, { status: 401 });
     }
     if (!body || typeof body !== "object" || Array.isArray(body)) {

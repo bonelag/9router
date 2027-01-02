@@ -59,6 +59,11 @@ function modelKind(model) {
   return MODEL_TYPE_TO_KIND[k] || LLM_KIND;
 }
 
+// Chat models flagged `imageGen` in the registry also serve /v1/images/generations.
+function isListedAsImage(model, kindFilter) {
+  return model?.imageGen === true && kindFilter.includes("image");
+}
+
 // For dynamic/unknown model IDs (compatible providers, alias map, custom models)
 // fall back to provider-level kind matching when per-model type is unavailable.
 function inferKindFromUnknownModelId(modelId) {

@@ -4,6 +4,14 @@ import { useEffect, useReducer, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { getCurrentLocale, initRuntimeI18n, onLocaleChange, translateNewContent } from "./runtime";
 import { getPreferredLocale } from "./preference";
+import "./persian.css";
+
+function syncDocumentLocale(locale) {
+  const root = document.documentElement;
+  if (locale === "fa") root.dir = "rtl";
+  else if (root.lang === "fa") root.removeAttribute("dir");
+  root.lang = locale;
+}
 
 export function RuntimeI18nProvider({ children }) {
   const pathname = usePathname();
@@ -21,7 +29,9 @@ export function RuntimeI18nProvider({ children }) {
       initializedRef.current = true;
       if (active && preferred !== "en") rerender();
     }).catch(() => {});
+    syncDocumentLocale(getPreferredLocale());
     const unsubscribe = onLocaleChange(() => {
+      syncDocumentLocale(getCurrentLocale());
       if (active) rerender();
     });
     return () => {

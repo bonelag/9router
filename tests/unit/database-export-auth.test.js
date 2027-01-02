@@ -353,11 +353,12 @@ describe("/api/settings/database & /api/settings routes (real SQLite + session a
   it("exposes isLocalhost and isAuthenticated accurately from GET /api/settings", async () => {
     const token = await dashboardSession.createDashboardAuthToken({ role: "admin" });
 
-    const localData = await (
-      await settingsRoute.GET(makeRouteRequest("/api/settings", { headers: makeLocalHeaders() }))
-    ).json();
-    expect(localData.isLocalhost).toBe(true);
-    expect(localData.isAuthenticated).toBe(false);
+    // Upstream v0.6.13 defense-in-depth: GET /api/settings requires dashboard access when requireLogin=true
+    await localDb.updateSettings({ requireLogin: true });
+    const unauthLocalRes = await settingsRoute.GET(
+      makeRouteRequest("/api/settings", { headers: makeLocalHeaders() })
+    );
+    expect(unauthLocalRes.status).toBe(401);
 
     const remoteAuthData = await (
       await settingsRoute.GET(
@@ -370,6 +371,14 @@ describe("/api/settings/database & /api/settings routes (real SQLite + session a
     expect(remoteAuthData.isLocalhost).toBe(false);
     expect(remoteAuthData.isAuthenticated).toBe(true);
 
+    // When requireLogin=false, GET /api/settings exposes accurate locality/auth flags
+    await localDb.updateSettings({ requireLogin: false });
+    const localData = await (
+      await settingsRoute.GET(makeRouteRequest("/api/settings", { headers: makeLocalHeaders() }))
+    ).json();
+    expect(localData.isLocalhost).toBe(true);
+    expect(localData.isAuthenticated).toBe(false);
+
     const remoteUnauthData = await (
       await settingsRoute.GET(
         makeRouteRequest("/api/settings", { headers: { host: "router.example.com" } })
@@ -377,9 +386,5 @@ describe("/api/settings/database & /api/settings routes (real SQLite + session a
     ).json();
     expect(remoteUnauthData.isLocalhost).toBe(false);
     expect(remoteUnauthData.isAuthenticated).toBe(false);
-
-    const noArgData = await (await settingsRoute.GET()).json();
-    expect(noArgData.isLocalhost).toBe(false);
-    expect(noArgData.isAuthenticated).toBe(false);
   });
 });

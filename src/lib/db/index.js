@@ -1,5 +1,6 @@
 // Public API barrel — all DB functions
 import { getAdapter } from "./driver.js";
+import { retainLegacyOidcIssuer, rotateRestoredPasswordSessions, withoutPasswordInputs } from "./repos/settingsRepo.js";
 import { stringifyJson, parseJson } from "./helpers/jsonCol.js";
 import { invalidateSettingsCache, exportSettings } from "./repos/settingsRepo.js";
 import { invalidatePricingCache } from "./repos/pricingRepo.js";
@@ -266,7 +267,9 @@ export async function importDb(payload) {
   const nowIso = new Date().toISOString();
   const nowMs = Date.now();
 
-  db.transaction(() => {
+const passwordChanged = db.transaction(() => {
+    const changed = rotateRestoredPasswordSessions(db, payload.settings);
+    retainLegacyOidcIssuer(db, payload.settings?.oidcIssuerUrl);
     // Wipe config tables + kv (keep _meta, usageHistory, usageDaily, requestDetails, translationCache unless payload replaces them)
     db.run(`DELETE FROM settings`);
     db.run(`DELETE FROM providerConnections`);
@@ -280,7 +283,7 @@ export async function importDb(payload) {
     if (payload.settings) {
       db.run(
         `INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`,
-        [stringifyJson(payload.settings)]
+        [stringifyJson(withoutPasswordInputs(payload.settings))]
       );
     }
 
@@ -490,7 +493,9 @@ export async function importDb(payload) {
         );
       }
     }
+    return changed;
   });
+  if (passwordChanged) db.flushSync?.();
 
   invalidateSettingsCache();
   invalidatePricingCache();

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireDashboardApiAccess } from "@/dashboardGuard";
 import {
   getProviderConnectionById,
   getProxyPoolById,
@@ -64,6 +65,8 @@ function shouldMergeProviderSpecificData(existing, incoming, hasLegacyProxy, has
 // GET /api/providers/[id] - Get single connection
 export async function GET(request, { params }) {
   try {
+    const denied = await requireDashboardApiAccess(request);
+    if (denied) return denied;
     const { id } = await params;
     const isLocalhost = isLocalhostDashboardRequest(request);
     const connection = await getProviderConnectionById(id);
@@ -85,6 +88,8 @@ export async function GET(request, { params }) {
 // PUT /api/providers/[id] - Update connection
 export async function PUT(request, { params }) {
   try {
+    const denied = await requireDashboardApiAccess(request);
+    if (denied) return denied;
     const { id } = await params;
     const body = await request.json();
     const {
@@ -180,6 +185,8 @@ export async function PUT(request, { params }) {
 // DELETE /api/providers/[id] - Delete connection
 export async function DELETE(request, { params }) {
   try {
+    const denied = await requireDashboardApiAccess(request);
+    if (denied) return denied;
     const { id } = await params;
 
     const deleted = await deleteProviderConnection(id);

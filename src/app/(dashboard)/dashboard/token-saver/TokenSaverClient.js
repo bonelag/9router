@@ -213,7 +213,10 @@ export default function TokenSaverClient() {
   const cachedSettings = useSettingsStore.getState().settings;
   const [rtkEnabled, setRtkEnabledState] = useState(() => cachedSettings ? cachedSettings.rtkEnabled !== false : true);
   const [headroomEnabled, setHeadroomEnabled] = useState(() => !!cachedSettings?.headroomEnabled);
-  const [headroomUrl, setHeadroomUrl] = useState(() => cachedSettings?.headroomUrl || "http://localhost:8787");
+  const [headroomUrl, setHeadroomUrl] = useState(() => cachedSettings?.headroomUrl || "");
+  const [headroomSaving, setHeadroomSaving] = useState(false);
+  const [approvalUrl, setApprovalUrl] = useState("");
+  const headroomRequest = useRef(0);
   const [headroomTimeoutMs, setHeadroomTimeoutMs] = useState(() => (typeof cachedSettings?.headroomTimeoutMs === "number" ? cachedSettings.headroomTimeoutMs : 3000));
   const [headroomStatus, setHeadroomStatus] = useState({
     installed: false,
@@ -221,6 +224,7 @@ export default function TokenSaverClient() {
     python: null,
     loading: true,
   });
+  const canManageExtras = headroomStatus.local === true && !headroomStatus.loading;
   const [showHeadroomInstallModal, setShowHeadroomInstallModal] =
     useState(false);
   const [headroomActionLoading, setHeadroomActionLoading] = useState(false);
@@ -312,27 +316,17 @@ export default function TokenSaverClient() {
     patchSetting({ cavemanEnabled: value });
   };
 
-  const handleHeadroomEnabled = (value) => {
-    const nextUrl = headroomUrl.trim() || "http://localhost:8787";
-    setHeadroomUrl(nextUrl);
-    setHeadroomEnabled(value);
-    patchSetting({ headroomEnabled: value, headroomUrl: nextUrl });
-  };
-
-  const handleHeadroomUrlBlur = async () => {
-    const next = headroomUrl.trim() || "http://localhost:8787";
-    setHeadroomUrl(next);
-    await patchSetting({ headroomUrl: next });
-    refreshHeadroomStatus();
-  };
-
   const refreshHeadroomStatus = useCallback(async () => {
+    const id = ++headroomRequest.current;
     setHeadroomStatus((s) => ({ ...s, loading: true }));
     try {
       const res = await fetch("/api/headroom/status", {
         headers: { "Cache-Control": "no-store" },
       });
       const data = await res.json();
+      if (id !== headroomRequest.current) return;
+      if (!res.ok) throw new Error(data.error || "Unable to check Headroom status");
+      setHeadroomUrl(data.url || "");
       setHeadroomStatus({ ...data, loading: false });
       if (!data?.installed) {
         setHeadroomExtras({
@@ -367,13 +361,9 @@ export default function TokenSaverClient() {
         });
         setPendingExtras([]);
       }
-    } catch {
-      setHeadroomStatus({
-        installed: false,
-        running: false,
-        python: null,
-        loading: false,
-      });
+    } catch (error) {
+      if (id !== headroomRequest.current) return;
+      setHeadroomStatus({ running: false, localUrl: false, loading: false, error: error.message });
       setHeadroomExtras({
         version: null,
         extras: { code: false, ml: false },
@@ -383,6 +373,36 @@ export default function TokenSaverClient() {
       setPendingExtras([]);
     }
   }, []);
+
+  const saveHeadroom = async (patch, approve = false) => {
+    setHeadroomActionError("");
+    setHeadroomSaving(true);
+    try {
+      const response = await fetch(approve ? "/api/headroom/status" : "/api/settings", {
+        method: approve ? "POST" : "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to save Headroom settings");
+      if (!approve) setHeadroomEnabled(!!data.headroomEnabled);
+      if (approve || "headroomUrl" in patch) await refreshHeadroomStatus();
+    } catch (error) {
+      setHeadroomActionError(error.message);
+      if (approve) await refreshHeadroomStatus();
+    } finally {
+      setHeadroomSaving(false);
+    }
+  };
+
+  const handleHeadroomUrlBlur = () => {
+    const url = headroomUrl.trim();
+    if (url === (headroomStatus.url || "")) {
+      setHeadroomUrl(url);
+      return;
+    }
+    saveHeadroom({ headroomUrl: url });
+  };
 
   const handleHeadroomStart = useCallback(async () => {
     setHeadroomActionError("");
@@ -527,7 +547,7 @@ export default function TokenSaverClient() {
     if (extra === "ml") setKompress(value);
     const key = extra === "code" ? "headroomCodeAware" : "headroomKompress";
     await patchSetting({ [key]: value });
-    if (!headroomStatus.running) return;
+    if (!headroomStatus.running || !headroomStatus.local) return;
     setRestartingProxy(true);
     try {
       const res = await fetch("/api/headroom/restart", { method: "POST" });
@@ -539,7 +559,7 @@ export default function TokenSaverClient() {
     } finally {
       setRestartingProxy(false);
     }
-  }, [headroomStatus.running, refreshHeadroomStatus]);
+  }, [headroomStatus.running, headroomStatus.local, refreshHeadroomStatus]);
 
   const handleCavemanLevel = (level) => {
     setCavemanLevel(level);
@@ -628,7 +648,7 @@ export default function TokenSaverClient() {
         if (data) {
           setRtkEnabledState(data.rtkEnabled !== false);
           setHeadroomEnabled(!!data.headroomEnabled);
-          setHeadroomUrl(data.headroomUrl || "http://localhost:8787");
+          setHeadroomUrl(data.headroomUrl || "");
           if (typeof data.headroomTimeoutMs === "number") setHeadroomTimeoutMs(data.headroomTimeoutMs);
           setCodeAware(data.headroomCodeAware === true);
           setKompress(data.headroomKompress !== false);
@@ -650,7 +670,14 @@ export default function TokenSaverClient() {
   }, [refreshHeadroomStatus, refreshPxpipeStatus, runPxpipeHealth]);
 
   const headroomRunning = !!headroomStatus.running;
-  const headroomStatusLabel = headroomStatus.loading
+  const headroomBusy = headroomSaving || headroomStatus.loading || headroomActionLoading;
+  const headroomBlocked = headroomStatus.approvalRequired;
+  const headroomWarning = headroomStatus.error || (headroomBlocked
+    ? "Headroom compression paused. Chat continues without it."
+    : "");
+  const headroomStatusLabel = headroomStatus.error ? "Unavailable"
+    : headroomBlocked ? (headroomStatus.url ? "Approval required" : "Invalid URL")
+    : headroomStatus.loading
     ? "Checking…"
     : headroomRunning
       ? "Running"
@@ -744,10 +771,14 @@ export default function TokenSaverClient() {
             <p className="text-sm text-text-muted mt-1">
               Compress prompts via /v1/compress before routing to the model
             </p>
+            {(headroomWarning || headroomActionError) && (
+              <p role="status" className="text-sm text-warning mt-1">{headroomActionError || headroomWarning}</p>
+            )}
           </div>
           <Toggle
             checked={headroomEnabled}
-            onChange={() => handleHeadroomEnabled(!headroomEnabled)}
+            disabled={headroomBusy}
+            onChange={() => saveHeadroom({ headroomEnabled: !headroomEnabled })}
           />
         </div>
         {headroomStatus.installed && (
@@ -780,17 +811,23 @@ export default function TokenSaverClient() {
                         onChange={() => toggleExtraActive(extra, !active)}
                       />
                       <span className="font-medium">[{extra}]</span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveExtra(extra)}
-                        disabled={removingExtra === extra}
-                        className="ml-1 text-error underline hover:opacity-80 disabled:opacity-50"
-                        title={`${translate("Uninstall")} [${extra}]`}
-                      >
-                        {removingExtra === extra ? "Uninstalling…" : "Uninstall"}
-                      </button>
+                      {canManageExtras && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveExtra(extra)}
+                          disabled={removingExtra === extra}
+                          className="ml-1 text-error underline hover:opacity-80 disabled:opacity-50"
+                          title={`${translate("Uninstall")} [${extra}]`}
+                        >
+                          {removingExtra === extra ? "Uninstalling…" : "Uninstall"}
+                        </button>
+                      )}
                     </div>
                   );
+                }
+
+                if (!canManageExtras) {
+                  return <span key={extra} className="text-xs text-text-muted" title={extraTitle}>[{extra}] not installed</span>;
                 }
 
                 return (
@@ -814,7 +851,7 @@ export default function TokenSaverClient() {
                   </label>
                 );
               })}
-              {pendingExtras.length > 0 && (
+              {canManageExtras && pendingExtras.length > 0 && (
                 <button
                   onClick={handleInstallExtras}
                   disabled={extrasActionLoading}
@@ -832,14 +869,16 @@ export default function TokenSaverClient() {
             {restartingProxy && (
               <p className="text-xs text-text-muted mt-1">Restarting proxy…</p>
             )}
-            {(extrasActionLoading || removingExtra) && installLog && (
+            {canManageExtras && (extrasActionLoading || removingExtra) && installLog && (
               <pre className="mt-2 max-h-32 overflow-auto rounded bg-surface-2 p-2 text-[10px] leading-tight text-text-muted whitespace-pre-wrap">
                 {installLog}
               </pre>
             )}
             <p className="text-xs text-text-muted mt-1">
-              Installing adds the package; use <code>on</code>/<code>off</code>{" "}
-              to activate it (restarts the proxy). Default install is{" "}
+              {headroomStatus.local
+                ? "Use the toggle to activate an installed extra (restarts the proxy)."
+                : "Install or remove extras and view logs on the 9Router host. Changes to extra toggles take effect after Headroom restarts."}{" "}
+              Default install is{" "}
               <code>[proxy]</code> only (SmartCrusher for JSON). Adding{" "}
               <code>[code]</code> enables AST compression
               (Python/JS/TS/Go/Rust/Java/C/C++/Perl). Adding <code>[ml]</code>{" "}
@@ -1030,6 +1069,7 @@ export default function TokenSaverClient() {
 
       <Modal
         isOpen={showHeadroomInstallModal}
+        inert={!!approvalUrl}
         title={headroomRunning ? "Headroom" : "Setup Headroom"}
         onClose={() => setShowHeadroomInstallModal(false)}
       >
@@ -1042,7 +1082,7 @@ export default function TokenSaverClient() {
               {headroomStatusLabel}
             </span>
           </div>
-          {headroomRunning && (
+          {headroomRunning && headroomStatus.local && (
             <a
               href="/api/headroom/proxy/dashboard"
               target="_blank"
@@ -1056,15 +1096,28 @@ export default function TokenSaverClient() {
             <p className="text-sm font-medium">Proxy URL</p>
             <Input
               value={headroomUrl}
-              onChange={(e) => setHeadroomUrl(e.target.value)}
+              onChange={(e) => {
+                setHeadroomActionError("");
+                setHeadroomUrl(e.target.value);
+              }}
+              disabled={headroomBusy}
               onBlur={handleHeadroomUrlBlur}
-              placeholder="http://localhost:8787"
+              placeholder={headroomStatus.defaultUrl || "Enter a Headroom URL"}
               className="font-mono text-sm"
             />
             <p className="text-xs text-text-muted">
-              Use a local proxy for Start/Stop, or an external Docker sidecar
-              like http://headroom:8787.
+              Use the local proxy, or set HEADROOM_URL on the server for Docker or a custom proxy.
             </p>
+            {headroomWarning && <p role="status" className="text-sm text-warning">{headroomWarning}</p>}
+            {headroomBlocked && !headroomStatus.url && (
+              <p className="text-sm text-warning">Enter an HTTP(S) URL without credentials, query or fragment.</p>
+            )}
+            {headroomBlocked && headroomStatus.url && (headroomStatus.local ? (
+              <Button size="sm" variant="secondary" disabled={headroomBusy || headroomUrl !== headroomStatus.url}
+                onClick={() => setApprovalUrl(headroomStatus.url)}>Review and approve URL</Button>
+            ) : (
+              <p className="text-sm text-warning">Open this page on the 9Router host to approve the URL, or set HEADROOM_URL on the server.</p>
+            ))}
           </div>
           <div className="flex flex-col gap-1">
             <p className="text-sm font-medium">Timeout (ms)</p>
@@ -1079,7 +1132,7 @@ export default function TokenSaverClient() {
               Request timeout in milliseconds. Defaults to 3000 ms.
             </p>
           </div>
-          {headroomManaged ? (
+          {headroomWarning || headroomBusy ? null : headroomManaged ? (
             <Button
               onClick={handleHeadroomStop}
               variant="ghost"
@@ -1137,7 +1190,11 @@ export default function TokenSaverClient() {
           )}
           <div className="flex gap-2">
             <Button
-              onClick={() => refreshHeadroomStatus()}
+              disabled={headroomBusy}
+              onClick={() => {
+                setHeadroomActionError("");
+                refreshHeadroomStatus();
+              }}
               variant="ghost"
               fullWidth
             >
@@ -1145,6 +1202,7 @@ export default function TokenSaverClient() {
             </Button>
             <Button
               onClick={() => setShowHeadroomInstallModal(false)}
+              disabled={headroomBusy || headroomUrl !== (headroomStatus.url || "")}
               fullWidth
             >
               Done
@@ -1262,7 +1320,22 @@ export default function TokenSaverClient() {
       </Modal>
 
       <ConfirmModal
-        isOpen={!!extrasConfirm}
+        isOpen={!!approvalUrl}
+        title="Approve Headroom URL?"
+        message={<>
+          When compression is enabled, chat content can be sent to this address. Approve only a server you trust.
+          <bdi className="block mt-2 break-all font-mono text-sm text-text-main">{approvalUrl}</bdi>
+        </>}
+        confirmText="Approve URL"
+        variant="primary"
+        onClose={() => setApprovalUrl("")}
+        onConfirm={() => {
+          setApprovalUrl("");
+          saveHeadroom({ approve: true, url: approvalUrl }, true);
+        }}
+      />
+      <ConfirmModal
+        isOpen={canManageExtras && !!extrasConfirm}
         onClose={() => setExtrasConfirm(null)}
         onConfirm={() => {
           const fn = extrasConfirm?.onConfirm;

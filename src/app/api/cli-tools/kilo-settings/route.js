@@ -2,6 +2,9 @@
 
 import { NextResponse } from "next/server";
 import { findExecutableInPath, invalidateCliStatusesCache } from "@/lib/cliTools/executableLookup";
+import { describeCliKey, sameCliEndpoint } from "../resolveApiKey.js";
+import { exec } from "child_process";
+import { promisify } from "util";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
@@ -32,9 +35,10 @@ const readJson = async (filePath) => {
   }
 };
 
+const getProvider = (auth) => auth?.["openai-compatible"] || auth?.["9router"];
+
 const has9RouterConfig = (auth) => {
-  if (!auth) return false;
-  const entry = auth["openai-compatible"] || auth["9router"];
+  const entry = getProvider(auth);
   if (!entry) return false;
   const baseUrl = entry.baseUrl || entry.baseURL || "";
   return baseUrl.includes("localhost") || baseUrl.includes("127.0.0.1") || baseUrl.includes("9router");
@@ -47,9 +51,15 @@ export async function GET() {
       return NextResponse.json({ installed: false, settings: null, message: "Kilo Code CLI is not installed" });
     }
     const auth = await readJson(getAuthPath());
+    const entry = getProvider(auth);
     return NextResponse.json({
+      configuredKey: await describeCliKey(entry?.apiKey),
       installed: true,
-      settings: { auth: auth ? Object.keys(auth) : [] },
+      settings: {
+        auth: auth ? Object.keys(auth) : [],
+        baseUrl: entry?.baseUrl || entry?.baseURL,
+        model: entry?.model,
+      },
       has9Router: has9RouterConfig(auth),
       authPath: getAuthPath(),
     });
@@ -62,8 +72,13 @@ export async function GET() {
 export async function POST(request) {
   invalidateCliStatusesCache();
   try {
-    const { baseUrl, apiKey, model } = await request.json();
-    if (!baseUrl || !apiKey || !model) {
+    const { baseUrl, apiKey: selectedKey, model } = await request.json();
+    const auth = (await readJson(getAuthPath())) || {};
+    const entry = getProvider(auth);
+    const apiKey = selectedKey === undefined && sameCliEndpoint(entry?.baseUrl || entry?.baseURL, baseUrl)
+      ? entry.apiKey
+      : selectedKey;
+    if (!baseUrl || typeof apiKey !== "string" || !apiKey.trim() || !model) {
       return NextResponse.json({ error: "baseUrl, apiKey and model are required" }, { status: 400 });
     }
 
@@ -71,7 +86,6 @@ export async function POST(request) {
 
     const normalizedBaseUrl = baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
 
-    const auth = (await readJson(getAuthPath())) || {};
     auth["openai-compatible"] = {
       type: "api-key",
       apiKey,

@@ -5,7 +5,7 @@ import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { getEmbeddingAdapter } from "./embeddingProviders/index.js";
 import { hasCustomHeaders } from "../utils/customHeaders.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
-import { PROVIDER_ID_TO_ALIAS, getModelParams } from "../config/providerModels.js";
+import { PROVIDER_ID_TO_ALIAS, getModelParams, getModelUpstreamId } from "../config/providerModels.js";
 import { resolveInputType } from "../config/embeddingParams.js";
 
 /** Use undici when custom headers (esp. User-Agent) are set — Next.js fetch overwrites UA. */
@@ -42,6 +42,11 @@ export async function handleEmbeddingsCore({
   onRequestSuccess,
 }) {
   const { provider, model } = modelInfo;
+  // Registry ids may already include the provider's own vendor prefix (NVIDIA's
+  // "nvidia/nemotron-..."); parseModel strips it, so resolve the upstream id
+  // back through the registry before building the request body.
+  const alias = PROVIDER_ID_TO_ALIAS[provider] || provider;
+  const upstreamModel = getModelUpstreamId(alias, model) || model;
 
   // Validate input
   const input = body.input;
@@ -64,7 +69,7 @@ export async function handleEmbeddingsCore({
   // Models that declare extra request params (e.g. NVIDIA's asymmetric embedding
   // models need `input_type`) — resolved once here so the 401/403 retry below
   // reuses the same payload.
-  const inputType = resolveDeclaredInputType(provider, model, body);
+  let inputType;
   // buildUrl/buildHeaders/buildBody were called bare. An adapter that rejects a
   // misconfigured connection — selfhosted-embedding throws when no baseUrl is set
   // rather than silently falling back to api.openai.com — would have escaped this
@@ -72,9 +77,13 @@ export async function handleEmbeddingsCore({
   // configuration mistake is a 400 with the reason in it.
   let url, headers, requestBody;
   try {
-    url = adapter.buildUrl(model, credentials, ctx);
+    // Some providers use a different vocabulary and no default retrieval prompt.
+    inputType = adapter.resolveInputType
+      ? adapter.resolveInputType(body.input_type)
+      : resolveDeclaredInputType(provider, model, body);
+    url = adapter.buildUrl(upstreamModel, credentials, ctx);
     headers = adapter.buildHeaders(credentials, ctx);
-    requestBody = adapter.buildBody(model, {
+    requestBody = adapter.buildBody(upstreamModel, {
       input,
       encoding_format: body.encoding_format || "float",
       dimensions: body.dimensions,
@@ -126,7 +135,7 @@ export async function handleEmbeddingsCore({
 
       try {
         const retryHeaders = adapter.buildHeaders(credentials, ctx);
-        const retryUrl = adapter.buildUrl(model, credentials, ctx);
+        const retryUrl = adapter.buildUrl(upstreamModel, credentials, ctx);
         providerResponse = await embeddingsFetch(retryUrl, {
           method: "POST",
           headers: retryHeaders,

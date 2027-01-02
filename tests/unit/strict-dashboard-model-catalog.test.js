@@ -385,12 +385,9 @@ describe("Strict Dashboard-authoritative model catalog policy", () => {
       "local-device": ["*"],
       searxng: ["*"],
       // Keep only deepseek-v4.1-flash-free enabled on opencode
-      oc: [
-        "muse-spark-1.2-contributor-free",
-        "muse-spark-1.3-contributor-free",
-        "union-alpha",
-        "jev-1.13-free",
-      ],
+      oc: (PROVIDER_MODELS.oc || [])
+        .map((m) => m.id)
+        .filter((id) => id !== "deepseek-v4.1-flash-free"),
     };
     dbState.customModels = [
       { providerAlias: "oc", id: "deepseek-v4.1-flash-free", type: "llm" },
