@@ -17,11 +17,18 @@ const SETTINGS_RESPONSE_HEADERS = {
 // Secrets must never be mass-assigned from request body (CWE-915)
 const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
 
+function redactSettingsSecrets(settings) {
+  const { password, oidcClientSecret, tunnelToken, cloudflareApiKey, ...safeSettings } = settings;
+  safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
+  safeSettings.tunnelTokenConfigured = !!tunnelToken;
+  safeSettings.cloudflareApiKeyConfigured = !!cloudflareApiKey;
+  return { safeSettings, password };
+}
+
 export async function GET(request) {
   try {
     const settings = await getSettings();
-    const { password, oidcClientSecret, ...safeSettings } = settings;
-    safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
+    const { safeSettings, password } = redactSettingsSecrets(settings);
     
     const enableRequestLogs = process.env.ENABLE_REQUEST_LOGS === "true";
     const enableTranslator = process.env.ENABLE_TRANSLATOR === "true";
@@ -214,6 +221,28 @@ export async function PATCH(request) {
       }
     }
 
+    if (body.clearCloudflareApiKey === true) {
+      body.cloudflareApiKey = "";
+      delete body.clearCloudflareApiKey;
+    } else if (Object.prototype.hasOwnProperty.call(body, "cloudflareApiKey")) {
+      if (!body.cloudflareApiKey || !String(body.cloudflareApiKey).trim()) {
+        delete body.cloudflareApiKey;
+      } else {
+        body.cloudflareApiKey = String(body.cloudflareApiKey).trim();
+      }
+    }
+
+    if (body.clearTunnelToken === true) {
+      body.tunnelToken = "";
+      delete body.clearTunnelToken;
+    } else if (Object.prototype.hasOwnProperty.call(body, "tunnelToken")) {
+      if (!body.tunnelToken || !String(body.tunnelToken).trim()) {
+        delete body.tunnelToken;
+      } else {
+        body.tunnelToken = String(body.tunnelToken).trim();
+      }
+    }
+
     const settings = await updateSettings(body);
 
     // Apply outbound proxy settings immediately (no restart required)
@@ -246,8 +275,7 @@ export async function PATCH(request) {
         .catch((error) => console.warn("[AutoPing] settings update failed:", error.message));
     }
 
-    const { password, oidcClientSecret, ...safeSettings } = settings;
-    safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
+    const { safeSettings } = redactSettingsSecrets(settings);
     return NextResponse.json(safeSettings, { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
     console.log("Error updating settings:", error);

@@ -4,9 +4,14 @@ import { getSettings } from "@/lib/localDb";
 import { configureTunnelMonitoring } from "@/shared/services/initializeApp";
 import { clearTunnelStatusCache } from "../statusCache.js";
 
-export async function POST() {
+export async function POST(request) {
   try {
-    const result = await enableTunnel();
+    const body = request ? await request.json().catch(() => ({})) : {};
+    const result = await enableTunnel(20128, {
+      mode: body?.mode,
+      tunnelToken: body?.tunnelToken,
+      customDomain: body?.customDomain,
+    });
     clearTunnelStatusCache();
     getSettings()
       .then(configureTunnelMonitoring)
@@ -14,6 +19,7 @@ export async function POST() {
     return NextResponse.json(result);
   } catch (error) {
     console.error("Tunnel enable error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const status = error?.statusCode === 400 ? 400 : 500;
+    return NextResponse.json({ error: error.message }, { status });
   }
 }

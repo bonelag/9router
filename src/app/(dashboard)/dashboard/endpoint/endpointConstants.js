@@ -9,7 +9,7 @@ export const TUNNEL_BENEFITS = [
 
 export const TUNNEL_PING_INTERVAL_MS = 1000;
 export const TUNNEL_PING_MAX_MS = 300000;
-export const STATUS_POLL_FAST_MS = 5000;
+export const STATUS_POLL_FAST_MS = 2500;
 export const STATUS_POLL_SLOW_MS = 30000;
 export const REACHABLE_MISS_THRESHOLD = 5;
 export const CLIENT_PING_FAST_MS = 2500;

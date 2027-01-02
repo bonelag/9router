@@ -10,6 +10,13 @@ const DEFAULT_SETTINGS = {
   tunnelEnabled: false,
   tunnelUrl: "",
   tunnelProvider: "cloudflare",
+  tunnelMode: "quick",
+  tunnelToken: "",
+  tunnelCustomDomain: "",
+  cloudflareEmail: "",
+  cloudflareApiKey: "",
+  tunnelCloudflareZoneId: "",
+  tunnelCloudflareTunnelId: "",
   tailscaleEnabled: false,
   tailscaleUrl: "",
   stickyRoundRobinLimit: 3,
@@ -212,7 +219,14 @@ export async function getCloudUrl() {
   );
 }
 
+const NON_EXPORTABLE_SETTING_KEYS = ["cloudflareApiKey", "cloudflareEmail"];
+
 export async function exportSettings(db) {
   const adapter = db || (await getAdapter());
-  return await readRaw(adapter);
+  const raw = await readRaw(adapter);
+  const exported = raw && typeof raw === "object" ? { ...raw } : {};
+  for (const key of NON_EXPORTABLE_SETTING_KEYS) {
+    delete exported[key];
+  }
+  return exported;
 }

@@ -32,6 +32,8 @@ const getIsRemoteHostSnapshot = () =>
   typeof window !== "undefined" && !["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
 const getBaseUrlSnapshot = () =>
   typeof window !== "undefined" ? `${window.location.origin}/v1` : "/v1";
+const isTryCloudflareUrl = (url) =>
+  typeof url === "string" && /\.trycloudflare\.com(?:\/|$)/i.test(url);
 
 export default function APIPageClient({ machineId }) {
   const cachedKeysData = getCached("/api/keys");
@@ -70,6 +72,32 @@ export default function APIPageClient({ machineId }) {
   const [tunnelLoading, setTunnelLoading] = useState(false);
   const [tunnelProgress, setTunnelProgress] = useState("");
   const [tunnelStatus, setTunnelStatus] = useState(null);
+  const [tunnelSetupTab, setTunnelSetupTab] = useState("auto");
+  const [tunnelMode, setTunnelMode] = useState(() =>
+    cachedTunnelStatus?.tunnel?.mode || cachedSettings?.tunnelMode || "named"
+  );
+  const [tunnelCustomDomain, setTunnelCustomDomain] = useState(() =>
+    cachedTunnelStatus?.tunnel?.customDomain || cachedSettings?.tunnelCustomDomain || ""
+  );
+  const [tunnelTokenInput, setTunnelTokenInput] = useState("");
+  const [tunnelTokenConfigured, setTunnelTokenConfigured] = useState(() =>
+    Boolean(cachedTunnelStatus?.tunnel?.tokenConfigured || cachedSettings?.tunnelTokenConfigured)
+  );
+  const [showTunnelToken, setShowTunnelToken] = useState(false);
+  const [cfEmail, setCfEmail] = useState(() =>
+    cachedTunnelStatus?.tunnel?.cloudflareEmail || cachedSettings?.cloudflareEmail || ""
+  );
+  const [cfApiKeyInput, setCfApiKeyInput] = useState("");
+  const [cfApiKeyConfigured, setCfApiKeyConfigured] = useState(() =>
+    Boolean(cachedTunnelStatus?.tunnel?.cloudflareApiKeyConfigured || cachedSettings?.cloudflareApiKeyConfigured)
+  );
+  const [showCfApiKey, setShowCfApiKey] = useState(false);
+  const [cfZones, setCfZones] = useState([]);
+  const [cfRecommendedZoneId, setCfRecommendedZoneId] = useState("");
+  const [cfSelectedZoneId, setCfSelectedZoneId] = useState("auto");
+  const [cfScanningZones, setCfScanningZones] = useState(false);
+  const [cfSubdomainInput, setCfSubdomainInput] = useState("");
+  const [tunnelModalError, setTunnelModalError] = useState("");
   const [showEnableTunnelModal, setShowEnableTunnelModal] = useState(false);
   const [showDisableTunnelModal, setShowDisableTunnelModal] = useState(false);
 
@@ -147,7 +175,24 @@ export default function APIPageClient({ machineId }) {
       setTunnelUrl(tUrl);
       setTunnelPublicUrl(data.tunnel?.publicUrl || "");
       setTunnelEnabled(tEnabled);
-      updateReachable(null, tunnelClientReachableRef, tunnelMissRef, setTunnelReachable, tunnelEverReachableRef, setTunnelEverReachable);
+      if (data.tunnel?.tokenConfigured !== undefined) {
+        setTunnelTokenConfigured(!!data.tunnel.tokenConfigured);
+      }
+      if (data.tunnel?.cloudflareApiKeyConfigured !== undefined) {
+        setCfApiKeyConfigured(!!data.tunnel.cloudflareApiKeyConfigured);
+      }
+      if (tEnabled && data.tunnel?.reachable === true) {
+        tunnelClientReachableRef.current = true;
+        tunnelMissRef.current = 0;
+        tunnelEverReachableRef.current = true;
+        setTunnelEverReachable(true);
+        setTunnelReachable(true);
+      } else {
+        if (!tEnabled || data.tunnel?.reachable === false) {
+          tunnelClientReachableRef.current = false;
+        }
+        updateReachable(null, tunnelClientReachableRef, tunnelMissRef, setTunnelReachable, tunnelEverReachableRef, setTunnelEverReachable);
+      }
 
       const tsEn = data.tailscale?.settingsEnabled ?? data.tailscale?.enabled ?? false;
       const tsUrlVal = data.tailscale?.tunnelUrl || "";
@@ -168,6 +213,17 @@ export default function APIPageClient({ machineId }) {
         setRequireLogin(settingsData.requireLogin !== false);
         setHasPassword(settingsData.hasPassword || false);
         setTunnelDashboardAccess(settingsData.tunnelDashboardAccess || false);
+        if (settingsData.tunnelCustomDomain) setTunnelCustomDomain(settingsData.tunnelCustomDomain);
+        if (settingsData.tunnelTokenConfigured !== undefined) {
+          setTunnelTokenConfigured(!!settingsData.tunnelTokenConfigured);
+        }
+        if (settingsData.tunnelMode === "named" || settingsData.tunnelMode === "quick") {
+          setTunnelMode(settingsData.tunnelMode);
+        }
+        if (settingsData.cloudflareEmail) setCfEmail((prev) => prev || settingsData.cloudflareEmail);
+        if (settingsData.cloudflareApiKeyConfigured !== undefined) {
+          setCfApiKeyConfigured(!!settingsData.cloudflareApiKeyConfigured);
+        }
       }
       if (statusData) {
         const tEnabled = statusData.tunnel?.settingsEnabled ?? statusData.tunnel?.enabled ?? false;
@@ -175,7 +231,29 @@ export default function APIPageClient({ machineId }) {
         setTunnelUrl(tUrl);
         setTunnelPublicUrl(statusData.tunnel?.publicUrl || "");
         setTunnelEnabled(tEnabled);
-        updateReachable(null, tunnelClientReachableRef, tunnelMissRef, setTunnelReachable, tunnelEverReachableRef, setTunnelEverReachable);
+        if (statusData.tunnel?.customDomain) setTunnelCustomDomain(statusData.tunnel.customDomain);
+        if (statusData.tunnel?.tokenConfigured !== undefined) {
+          setTunnelTokenConfigured(!!statusData.tunnel.tokenConfigured);
+        }
+        if (statusData.tunnel?.cloudflareEmail) setCfEmail((prev) => prev || statusData.tunnel.cloudflareEmail);
+        if (statusData.tunnel?.cloudflareApiKeyConfigured !== undefined) {
+          setCfApiKeyConfigured(!!statusData.tunnel.cloudflareApiKeyConfigured);
+        }
+        if (statusData.tunnel?.mode === "named" || (statusData.tunnel?.tokenConfigured && statusData.tunnel?.mode !== "quick")) {
+          setTunnelMode("named");
+        }
+        if (tEnabled && statusData.tunnel?.reachable === true) {
+          tunnelClientReachableRef.current = true;
+          tunnelMissRef.current = 0;
+          tunnelEverReachableRef.current = true;
+          setTunnelEverReachable(true);
+          setTunnelReachable(true);
+        } else {
+          if (!tEnabled || statusData.tunnel?.reachable === false) {
+            tunnelClientReachableRef.current = false;
+          }
+          updateReachable(null, tunnelClientReachableRef, tunnelMissRef, setTunnelReachable, tunnelEverReachableRef, setTunnelEverReachable);
+        }
 
         const tsEn = statusData.tailscale?.settingsEnabled ?? statusData.tailscale?.enabled ?? false;
         const tsUrlVal = statusData.tailscale?.tunnelUrl || "";
@@ -255,10 +333,16 @@ export default function APIPageClient({ machineId }) {
     const probeBoth = async () => {
       if (document.hidden) return;
       if (tunnelEnabled && (tunnelUrl || tunnelPublicUrl)) {
-        const ok = await clientPingAny(tunnelPublicUrl, tunnelUrl);
-        tunnelClientReachableRef.current = ok;
-        if (ok) { tunnelMissRef.current = 0; setTunnelReachable(true); if (!tunnelEverReachableRef.current) { tunnelEverReachableRef.current = true; setTunnelEverReachable(true); } }
-        else { tunnelMissRef.current += 1; if (tunnelMissRef.current >= REACHABLE_MISS_THRESHOLD) setTunnelReachable(false); }
+        const targetUrl = tunnelPublicUrl || tunnelUrl;
+        if (!tunnelReachable && isTryCloudflareUrl(targetUrl)) {
+          // Wait for backend authoritative-NS probe so browser/OS DNS does not cache 60s NXDOMAIN.
+          tunnelClientReachableRef.current = false;
+        } else {
+          const ok = await clientPingAny(tunnelPublicUrl, tunnelUrl);
+          tunnelClientReachableRef.current = ok;
+          if (ok) { tunnelMissRef.current = 0; setTunnelReachable(true); if (!tunnelEverReachableRef.current) { tunnelEverReachableRef.current = true; setTunnelEverReachable(true); } }
+          else { tunnelMissRef.current += 1; if (tunnelMissRef.current >= REACHABLE_MISS_THRESHOLD) setTunnelReachable(false); }
+        }
       } else {
         tunnelClientReachableRef.current = false;
       }
@@ -320,11 +404,147 @@ export default function APIPageClient({ machineId }) {
   };
 
   // --- Cloudflare Tunnel handlers
-  const handleEnableTunnel = async () => {
+  const handleScanCloudflareZones = async () => {
+    const trimmedKey = cfApiKeyInput.trim();
+    if (!trimmedKey && !cfApiKeyConfigured) {
+      setTunnelModalError("Please enter your Cloudflare Global API Key (or API Token) before scanning domains.");
+      return;
+    }
+
+    setTunnelModalError("");
+    setCfScanningZones(true);
+    try {
+      const res = await fetch("/api/tunnel/cloudflare-zones", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: cfEmail.trim(),
+          ...(trimmedKey ? { apiKey: trimmedKey } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTunnelModalError(data.error || "Failed to scan Cloudflare domains.");
+        return;
+      }
+      const zones = Array.isArray(data.zones) ? data.zones : [];
+      setCfZones(zones);
+      setCfRecommendedZoneId(data.recommendedZoneId || "");
+      if (zones.length === 0) {
+        setTunnelModalError("No active domains found on this Cloudflare account.");
+      }
+    } catch (error) {
+      setTunnelModalError(error.message || "Failed to scan Cloudflare domains.");
+    } finally {
+      setCfScanningZones(false);
+    }
+  };
+
+  const handleAutoSetupTunnel = async () => {
+    const trimmedKey = cfApiKeyInput.trim();
+    if (!trimmedKey && !cfApiKeyConfigured) {
+      setTunnelModalError("Please enter your Cloudflare Global API Key (or API Token).");
+      return;
+    }
+
+    setTunnelModalError("");
     setShowEnableTunnelModal(false);
     setTunnelLoading(true);
     setTunnelStatus(null);
-    setTunnelProgress("Creating tunnel...");
+    setTunnelProgress("Scanning domains & creating Cloudflare tunnel...");
+
+    let polling = true;
+    const pollProgress = async () => {
+      while (polling) {
+        try {
+          const r = await fetch("/api/tunnel/status");
+          if (r.ok) {
+            const s = await r.json();
+            if (s.download?.downloading) {
+              setTunnelProgress(`Downloading cloudflared... ${s.download.progress}%`);
+            }
+          }
+        } catch { /* ignore */ }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    };
+    pollProgress();
+
+    try {
+      const res = await fetch("/api/tunnel/cloudflare-auto-setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: cfEmail.trim(),
+          ...(trimmedKey ? { apiKey: trimmedKey } : {}),
+          ...(cfSelectedZoneId !== "auto" ? { zoneId: cfSelectedZoneId } : {}),
+          ...(cfSubdomainInput.trim() ? { subdomain: cfSubdomainInput.trim() } : {}),
+        }),
+      });
+      polling = false;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTunnelStatus({ type: "error", message: data.error || "Failed to auto-setup Cloudflare tunnel" });
+        return;
+      }
+
+      const url = data.tunnelUrl;
+      if (!url) {
+        setTunnelStatus({ type: "error", message: "No tunnel URL returned" });
+        return;
+      }
+
+      const publicUrl = data.publicUrl || url;
+      setTunnelUrl(url);
+      setTunnelPublicUrl(publicUrl);
+      setTunnelCustomDomain(publicUrl);
+      setTunnelMode("named");
+      setTunnelTokenConfigured(true);
+      setCfApiKeyConfigured(true);
+      setCfApiKeyInput("");
+      setShowCfApiKey(false);
+      setCfSubdomainInput("");
+      if (Array.isArray(data.zones)) setCfZones(data.zones);
+      setTunnelEnabled(true);
+      if (data.healthy === true) {
+        tunnelClientReachableRef.current = true;
+        tunnelMissRef.current = 0;
+        tunnelEverReachableRef.current = true;
+        setTunnelEverReachable(true);
+        setTunnelReachable(true);
+      } else {
+        tunnelClientReachableRef.current = false;
+        setTunnelReachable(false);
+      }
+    } catch (error) {
+      setTunnelStatus({ type: "error", message: error.message });
+    } finally {
+      polling = false;
+      setTunnelLoading(false);
+      setTunnelProgress("");
+    }
+  };
+
+  const handleEnableTunnel = async (modeOverride = null) => {
+    const activeMode = modeOverride === "named" || modeOverride === "quick" ? modeOverride : tunnelMode;
+    const trimmedDomain = tunnelCustomDomain.trim();
+    const trimmedToken = tunnelTokenInput.trim();
+    if (activeMode === "named") {
+      if (!trimmedDomain) {
+        setTunnelModalError("Please enter your custom domain (e.g. https://api.yourdomain.com)");
+        return;
+      }
+      if (!trimmedToken && !tunnelTokenConfigured) {
+        setTunnelModalError("Please paste your Cloudflare Tunnel token");
+        return;
+      }
+    }
+
+    setTunnelModalError("");
+    setShowEnableTunnelModal(false);
+    setTunnelLoading(true);
+    setTunnelStatus(null);
+    setTunnelProgress(activeMode === "named" ? "Connecting Named Tunnel..." : "Creating tunnel...");
 
     // Poll download progress while enable request is pending
     let polling = true;
@@ -337,7 +557,7 @@ export default function APIPageClient({ machineId }) {
             if (s.download?.downloading) {
               setTunnelProgress(`Downloading cloudflared... ${s.download.progress}%`);
             } else if (polling) {
-              setTunnelProgress("Creating tunnel...");
+              setTunnelProgress(activeMode === "named" ? "Connecting Named Tunnel..." : "Creating tunnel...");
             }
           }
         } catch { /* ignore */ }
@@ -347,7 +567,19 @@ export default function APIPageClient({ machineId }) {
     pollProgress();
 
     try {
-      const res = await fetch("/api/tunnel/enable", { method: "POST" });
+      const payload = activeMode === "named"
+        ? {
+            mode: "named",
+            customDomain: trimmedDomain,
+            ...(trimmedToken ? { tunnelToken: trimmedToken } : {}),
+          }
+        : { mode: "quick" };
+
+      const res = await fetch("/api/tunnel/enable", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
       polling = false;
       const data = await res.json();
       if (!res.ok) {
@@ -364,7 +596,14 @@ export default function APIPageClient({ machineId }) {
       const publicUrl = data.publicUrl || url;
       setTunnelUrl(url);
       setTunnelPublicUrl(publicUrl);
+      setTunnelMode(activeMode);
       setTunnelEnabled(true);
+      setTunnelTokenInput("");
+      setShowTunnelToken(false);
+      if (data.mode === "named" || activeMode === "named") {
+        setTunnelTokenConfigured(true);
+        setTunnelCustomDomain(publicUrl);
+      }
       if (data.healthy === true) {
         tunnelClientReachableRef.current = true;
         tunnelMissRef.current = 0;
@@ -860,10 +1099,12 @@ export default function APIPageClient({ machineId }) {
                 {!tunnelReachable ? (
                   <span
                     className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-300/60 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:border-amber-700/60 dark:text-amber-400"
-                    title="Waiting for Cloudflare DNS propagation"
+                    title={isTryCloudflareUrl(tunnelPublicUrl || tunnelUrl) ? "Waiting for Cloudflare DNS propagation" : "Connecting tunnel"}
                   >
                     <span className="material-symbols-outlined animate-spin text-[12px]">progress_activity</span>
-                    {tunnelEverReachable ? "Reconnecting" : "DNS warming up"}
+                    {tunnelEverReachable
+                      ? "Reconnecting"
+                      : (isTryCloudflareUrl(tunnelPublicUrl || tunnelUrl) ? "DNS warming up" : "Connecting")}
                   </span>
                 ) : null}
                 <button
@@ -916,7 +1157,7 @@ export default function APIPageClient({ machineId }) {
                   <span className="material-symbols-outlined text-sm">error</span>
                   {tunnelStatus.message}
                 </div>
-                <Button size="md" variant="primary" icon="cloud_upload" className="lg-btn-compact" onClick={() => setShowEnableTunnelModal(true)}>Enable</Button>
+                <Button size="md" variant="primary" icon="cloud_upload" className="lg-btn-compact" onClick={() => { setTunnelModalError(""); setShowEnableTunnelModal(true); }}>Enable</Button>
               </>
             ) : tunnelChecking ? (
               <>
@@ -947,6 +1188,7 @@ export default function APIPageClient({ machineId }) {
                     setTunnelStatus({ type: "error", message: "Security required: Enable \"Require API key\" before activating the tunnel." });
                     return;
                   }
+                  setTunnelModalError("");
                   setShowEnableTunnelModal(true);
                 }}
               >
@@ -1357,42 +1599,285 @@ export default function APIPageClient({ machineId }) {
       <Modal
         isOpen={showEnableTunnelModal}
         title="Enable Tunnel"
-        onClose={() => setShowEnableTunnelModal(false)}
+        onClose={() => {
+          setShowEnableTunnelModal(false);
+          setTunnelTokenInput("");
+          setShowTunnelToken(false);
+          setCfApiKeyInput("");
+          setShowCfApiKey(false);
+          setTunnelModalError("");
+        }}
       >
         <div className="flex flex-col gap-4">
-          <div className="bg-surface-2 border border-border-subtle rounded-lg p-4">
-            <div className="flex items-start gap-3">
-              <span className="material-symbols-outlined text-primary">cloud_upload</span>
-              <div>
-                <p className="text-sm text-text-main font-medium mb-1">
-                  Cloudflare Tunnel
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-surface-2 border border-border-subtle">
+            <button
+              type="button"
+              onClick={() => { setTunnelSetupTab("auto"); setTunnelModalError(""); }}
+              className={`rounded-md px-2.5 py-2 text-xs font-medium transition-colors text-left ${
+                tunnelSetupTab === "auto"
+                  ? "bg-primary text-white shadow-sm"
+                  : "text-text-muted hover:text-text-main"
+              }`}
+            >
+              <div className="font-semibold">Auto (API Key)</div>
+              <div className={`text-[10px] ${tunnelSetupTab === "auto" ? "text-white/80" : "text-text-muted"}`}>
+                1-click, shortest domain
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setTunnelSetupTab("named"); setTunnelMode("named"); setTunnelModalError(""); }}
+              className={`rounded-md px-2.5 py-2 text-xs font-medium transition-colors text-left ${
+                tunnelSetupTab === "named"
+                  ? "bg-primary text-white shadow-sm"
+                  : "text-text-muted hover:text-text-main"
+              }`}
+            >
+              <div className="font-semibold">Manual Token</div>
+              <div className={`text-[10px] ${tunnelSetupTab === "named" ? "text-white/80" : "text-text-muted"}`}>
+                Custom URL + Token
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setTunnelSetupTab("quick"); setTunnelMode("quick"); setTunnelModalError(""); }}
+              className={`rounded-md px-2.5 py-2 text-xs font-medium transition-colors text-left ${
+                tunnelSetupTab === "quick"
+                  ? "bg-primary text-white shadow-sm"
+                  : "text-text-muted hover:text-text-main"
+              }`}
+            >
+              <div className="font-semibold">Quick Tunnel</div>
+              <div className={`text-[10px] ${tunnelSetupTab === "quick" ? "text-white/80" : "text-text-muted"}`}>
+                Free random URL
+              </div>
+            </button>
+          </div>
+
+          {tunnelSetupTab === "auto" ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-text-main" htmlFor="cf-email-input">
+                  Cloudflare Email <span className="text-text-muted font-normal">(for Global API Key)</span>
+                </label>
+                <Input
+                  id="cf-email-input"
+                  type="email"
+                  value={cfEmail}
+                  onChange={(e) => { setCfEmail(e.target.value); setTunnelModalError(""); }}
+                  placeholder="you@example.com (leave empty if using API Token)"
+                  className="text-sm"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-text-main" htmlFor="cf-apikey-input">
+                    Cloudflare Global API Key
+                  </label>
+                  {cfApiKeyConfigured ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      Saved
+                    </span>
+                  ) : null}
+                </div>
+                <div className="relative flex items-center">
+                  <Input
+                    id="cf-apikey-input"
+                    type={showCfApiKey ? "text" : "password"}
+                    value={cfApiKeyInput}
+                    onChange={(e) => { setCfApiKeyInput(e.target.value); setTunnelModalError(""); }}
+                    placeholder={cfApiKeyConfigured ? "Key saved — leave blank to reuse or paste new key" : "Paste Cloudflare Global API Key"}
+                    className="w-full font-mono text-xs pr-9"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCfApiKey((prev) => !prev)}
+                    className="absolute right-2 text-text-muted hover:text-text-main"
+                    aria-label={showCfApiKey ? "Hide key" : "Show key"}
+                  >
+                    <span className="material-symbols-outlined text-[18px]">
+                      {showCfApiKey ? "visibility_off" : "visibility"}
+                    </span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-text-muted">
+                  Stored locally only — excluded from DB backup export.
                 </p>
-                <p className="text-sm text-text-muted">
-                  Expose your local 9Router to the internet. No port forwarding, no static IP needed. Share endpoint URL with your team or use it in Cursor, Cline, and other AI tools from anywhere.
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-text-main" htmlFor="cf-zone-select">
+                  Domain
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    id="cf-zone-select"
+                    value={cfSelectedZoneId}
+                    onChange={(e) => { setCfSelectedZoneId(e.target.value); setTunnelModalError(""); }}
+                    className="flex-1 h-9 rounded-lg border border-border bg-surface-2 px-3 text-sm text-text-main outline-none focus:border-primary"
+                  >
+                    <option value="auto">
+                      {cfRecommendedZoneId
+                        ? `Auto (random shortest — e.g. ${cfZones.find((z) => z.id === cfRecommendedZoneId)?.name || ""})`
+                        : "Auto (random shortest domain)"}
+                    </option>
+                    {cfZones.map((z) => (
+                      <option key={z.id} value={z.id}>
+                        {z.name}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleScanCloudflareZones}
+                    disabled={cfScanningZones}
+                  >
+                    {cfScanningZones ? "Scanning..." : "Scan Domains"}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-text-main" htmlFor="cf-subdomain-input">
+                  Subdomain <span className="text-text-muted font-normal">(optional)</span>
+                </label>
+                <Input
+                  id="cf-subdomain-input"
+                  value={cfSubdomainInput}
+                  onChange={(e) => { setCfSubdomainInput(e.target.value); setTunnelModalError(""); }}
+                  placeholder="Auto (e.g. 9r-k4m9) or type custom like 'api'"
+                  className="font-mono text-sm"
+                />
+                <p className="text-[11px] text-text-muted">
+                  Automatically creates tunnel, maps <span className="font-mono">http://127.0.0.1:20128</span>, sets proxied DNS CNAME, and connects.
                 </p>
               </div>
             </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            {TUNNEL_BENEFITS.map((benefit) => (
-              <div key={benefit.title} className="flex flex-col items-center text-center p-3 rounded-lg bg-sidebar/50">
-                <span className="material-symbols-outlined text-xl text-primary mb-1">{benefit.icon}</span>
-                <p className="text-xs font-semibold">{benefit.title}</p>
-                <p className="text-xs text-text-muted">{benefit.desc}</p>
+          ) : tunnelSetupTab === "named" ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-text-main" htmlFor="tunnel-custom-domain">
+                  Custom Domain
+                </label>
+                <Input
+                  id="tunnel-custom-domain"
+                  value={tunnelCustomDomain}
+                  onChange={(e) => { setTunnelCustomDomain(e.target.value); setTunnelModalError(""); }}
+                  placeholder="https://api.yourdomain.com"
+                  className="font-mono text-sm"
+                />
+                <p className="text-[11px] text-text-muted">
+                  Route this hostname to <span className="font-mono">http://127.0.0.1:20128</span> in Cloudflare Zero Trust. <span className="font-mono">/v1</span> is added automatically.
+                </p>
               </div>
-            ))}
-          </div>
 
-          <p className="text-xs text-text-muted">
-            Requires outbound port 7844 (TCP/UDP). Connection may take 10-30s.
-          </p>
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-text-main" htmlFor="tunnel-token-input">
+                    Cloudflare Tunnel Token
+                  </label>
+                  {tunnelTokenConfigured ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      Saved
+                    </span>
+                  ) : null}
+                </div>
+                <div className="relative flex items-center">
+                  <Input
+                    id="tunnel-token-input"
+                    type={showTunnelToken ? "text" : "password"}
+                    value={tunnelTokenInput}
+                    onChange={(e) => { setTunnelTokenInput(e.target.value); setTunnelModalError(""); }}
+                    placeholder={tunnelTokenConfigured ? "Token saved — leave blank to reuse or paste new token" : "eyJ... or cloudflared service install eyJ..."}
+                    className="w-full font-mono text-xs pr-9"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTunnelToken((prev) => !prev)}
+                    className="absolute right-2 text-text-muted hover:text-text-main"
+                    aria-label={showTunnelToken ? "Hide token" : "Show token"}
+                  >
+                    <span className="material-symbols-outlined text-[18px]">
+                      {showTunnelToken ? "visibility_off" : "visibility"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-surface-2 border border-border-subtle p-3 text-xs text-text-muted space-y-1">
+                <p className="font-medium text-text-main">Quick Setup (Cloudflare Zero Trust — Free):</p>
+                <p>1. Zero Trust → Networks → Tunnels → Create a tunnel (Cloudflared).</p>
+                <p>2. Public Hostname: pick your domain and set Service to <span className="font-mono">HTTP → 127.0.0.1:20128</span>.</p>
+                <p>3. Copy the tunnel token (or full install command) and paste above.</p>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="bg-surface-2 border border-border-subtle rounded-lg p-4">
+                <div className="flex items-start gap-3">
+                  <span className="material-symbols-outlined text-primary">cloud_upload</span>
+                  <div>
+                    <p className="text-sm text-text-main font-medium mb-1">
+                      Cloudflare Quick Tunnel
+                    </p>
+                    <p className="text-sm text-text-muted">
+                      Expose your local 9Router without an account using a temporary <span className="font-mono">*.trycloudflare.com</span> URL.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                {TUNNEL_BENEFITS.map((benefit) => (
+                  <div key={benefit.title} className="flex flex-col items-center text-center p-3 rounded-lg bg-sidebar/50">
+                    <span className="material-symbols-outlined text-xl text-primary mb-1">{benefit.icon}</span>
+                    <p className="text-xs font-semibold">{benefit.title}</p>
+                    <p className="text-xs text-text-muted">{benefit.desc}</p>
+                  </div>
+                ))}
+              </div>
+
+              <p className="text-xs text-text-muted">
+                Requires outbound port 7844 (TCP/UDP). Quick Tunnel DNS propagation depends on Cloudflare&apos;s free zone and resets URL on restart.
+              </p>
+            </>
+          )}
+
+          {tunnelModalError ? (
+            <div className="rounded-lg border border-red-300 bg-red-500/5 px-3 py-2 text-xs text-red-600 dark:border-red-800 dark:text-red-400">
+              {tunnelModalError}
+            </div>
+          ) : null}
 
           <div className="flex gap-2">
-            <Button onClick={handleEnableTunnel} fullWidth>
-              Start Tunnel
+            <Button
+              onClick={() => {
+                if (tunnelSetupTab === "auto") return handleAutoSetupTunnel();
+                return handleEnableTunnel(tunnelSetupTab);
+              }}
+              fullWidth
+            >
+              {tunnelSetupTab === "auto"
+                ? "Auto Setup & Connect"
+                : (tunnelSetupTab === "named" ? "Connect Tunnel" : "Start Tunnel")}
             </Button>
-            <Button onClick={() => setShowEnableTunnelModal(false)} variant="ghost" fullWidth>Cancel</Button>
+            <Button
+              onClick={() => {
+                setShowEnableTunnelModal(false);
+                setTunnelTokenInput("");
+                setShowTunnelToken(false);
+                setCfApiKeyInput("");
+                setShowCfApiKey(false);
+                setTunnelModalError("");
+              }}
+              variant="ghost"
+              fullWidth
+            >
+              Cancel
+            </Button>
           </div>
         </div>
       </Modal>

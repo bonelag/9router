@@ -9,6 +9,12 @@ export {
   setTunnelUnexpectedExitCallback,
 } from "./cloudflare/manager.js";
 export {
+  listCloudflareZones,
+  autoSetupCloudflareTunnel,
+  pickShortestRandomZone,
+  buildCloudflareHeaders,
+} from "./cloudflare/autoSetup.js";
+export {
   killCloudflared,
   isCloudflaredRunning,
   ensureCloudflared,

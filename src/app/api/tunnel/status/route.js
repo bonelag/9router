@@ -3,11 +3,16 @@ import { getTunnelStatus, getTailscaleStatus, getDownloadStatus } from "@/lib/tu
 import { statusCache } from "../statusCache.js";
 
 const STATUS_CACHE_TTL_MS = 3000; // coalesce rapid polls; underlying probes already cache 10s
+const WARMING_CACHE_TTL_MS = 1000; // faster refresh while waiting for tunnel DNS propagation
 
 export async function GET() {
   try {
+    const cachedTunnel = statusCache.value?.tunnel;
+    const ttl = cachedTunnel?.running && !cachedTunnel?.reachable
+      ? WARMING_CACHE_TTL_MS
+      : STATUS_CACHE_TTL_MS;
     let probes = statusCache.value;
-    if (!probes || Date.now() - statusCache.fetchedAt >= STATUS_CACHE_TTL_MS) {
+    if (!probes || Date.now() - statusCache.fetchedAt >= ttl) {
       const [tunnel, tailscale] = await Promise.all([getTunnelStatus(), getTailscaleStatus()]);
       probes = { tunnel, tailscale };
       statusCache.value = probes;

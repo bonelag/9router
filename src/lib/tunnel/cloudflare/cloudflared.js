@@ -194,11 +194,22 @@ export function setUnexpectedExitHandler(handler) {
 
 export async function spawnCloudflared(tunnelToken) {
   const binaryPath = await ensureCloudflared();
+  const requestedProtocol = String(
+    process.env.TUNNEL_TRANSPORT_PROTOCOL || process.env.CLOUDFLARED_PROTOCOL || DEFAULT_QUICK_TUNNEL_PROTOCOL,
+  ).trim().toLowerCase();
+  const tunnelProtocol = QUICK_TUNNEL_PROTOCOLS.has(requestedProtocol)
+    ? requestedProtocol
+    : DEFAULT_QUICK_TUNNEL_PROTOCOL;
 
-  const child = spawn(binaryPath, ["tunnel", "run", "--dns-resolver-addrs", "1.1.1.1:53", "--token", tunnelToken], {
+  const child = spawn(binaryPath, ["tunnel", "--no-autoupdate", "run"], {
     detached: false,
     windowsHide: true,
     cwd: os.tmpdir(),
+    env: {
+      ...process.env,
+      TUNNEL_TOKEN: tunnelToken,
+      TUNNEL_TRANSPORT_PROTOCOL: tunnelProtocol,
+    },
     stdio: ["ignore", "pipe", "pipe"]
   });
 
@@ -208,20 +219,27 @@ export async function spawnCloudflared(tunnelToken) {
   return new Promise((resolve, reject) => {
     let connectionCount = 0;
     let resolved = false;
+    let connected = false;
+    let logTail = "";
     const timeout = setTimeout(() => {
+      if (resolved) return;
       resolved = true;
-      resolve(child);
-    }, 90000);
+      try { child.kill(); } catch { /* ignore */ }
+      reject(new Error(`Cloudflare Named Tunnel timed out. Last log: ${logTail.slice(-800) || "(empty)"}`));
+    }, 30000);
 
     const handleLog = (data) => {
       const msg = data.toString();
+      logTail = (logTail + msg).slice(-4000);
       // Count exact occurrences in this chunk (each chunk may contain multiple lines)
       const matches = msg.match(/Registered tunnel connection/g);
       if (matches) {
         connectionCount += matches.length;
-        if (connectionCount >= 4 && !resolved) {
+        if (connectionCount >= 1 && !resolved) {
           resolved = true;
+          connected = true;
           clearTimeout(timeout);
+          console.log("[Tunnel] Cloudflare Named Tunnel registered connection");
           resolve(child);
         }
       }
@@ -241,29 +259,27 @@ export async function spawnCloudflared(tunnelToken) {
     child.on("exit", (code, signal) => {
       if (cloudflaredProcess === child) cloudflaredProcess = null;
       clearPid(child.pid);
-      const wasConnected = resolved; // true = already connected successfully
+      if (intentionalKill) {
+        intentionalKill = false;
+        clearTimeout(timeout);
+        if (!resolved) { resolved = true; reject(new Error("cloudflared killed")); }
+        return;
+      }
       if (!resolved) {
         resolved = true;
         clearTimeout(timeout);
-        // Collect stderr output for better error diagnosis
-        let stderrOutput = "";
-        if (child.stderr && !child.stderr.destroyed) {
-          // Try to read any buffered stderr (may not have all output but helps with common errors)
-          stderrOutput = " Check cloudflared logs for details.";
-        }
+        const tail = logTail.slice(-600).trim() || "(empty)";
         if (code === 1) {
-          // Common exit code 1 issues: invalid token, auth failure, network issues
-          reject(new Error(`cloudflared exited with code ${code}${stderrOutput} Ensure your tunnel token is valid and network is reachable.`));
+          reject(new Error(`cloudflared exited with code ${code}. Ensure your tunnel token is valid and network is reachable. Last log: ${tail}`));
         } else if (code === 2) {
-          reject(new Error(`cloudflared exited with code ${code}${stderrOutput} Check if required arguments are correct.`));
+          reject(new Error(`cloudflared exited with code ${code}. Check if required arguments are correct. Last log: ${tail}`));
         } else {
-          reject(new Error(`cloudflared exited with code ${code}${stderrOutput}`));
+          reject(new Error(`cloudflared exited with code ${code} (signal ${signal}). Last log: ${tail}`));
         }
         return;
       }
       // Watchdog (initializeApp) handles recovery — no auto-reconnect here
-      if (intentionalKill) { intentionalKill = false; return; }
-      if (wasConnected && unexpectedExitHandler) unexpectedExitHandler();
+      if (connected && unexpectedExitHandler) unexpectedExitHandler();
     });
   });
 }

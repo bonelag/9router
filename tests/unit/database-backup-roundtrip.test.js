@@ -573,4 +573,27 @@ describe("full database backup export/import roundtrip across machines", () => {
     expect((await env.localDb.getApiKeyById("key-legacy-1"))?.key).toBe("sk-legacy-imported");
     expect(await env.localDb.getApiKeyById("key-bad-limit")).toBeNull();
   });
+
+  it("never exports cloudflareApiKey or cloudflareEmail during database backup export", async () => {
+    const dir = createTempDataDir("9router-cf-export-strip-");
+    const env = await bootAt(dir, "export-pass");
+
+    await env.localDb.updateSettings({
+      cloudflareEmail: "secret-cf@example.com",
+      cloudflareApiKey: "global-api-key-should-never-export",
+      tunnelMode: "named",
+      tunnelCustomDomain: "https://9r-abcd.qd.je",
+    });
+
+    const exportRes = await env.databaseRoute.GET(makeRequest("/api/settings/database"));
+    expect(exportRes.status).toBe(200);
+    const exported = await exportRes.json();
+
+    expect(exported.settings.tunnelMode).toBe("named");
+    expect(exported.settings.tunnelCustomDomain).toBe("https://9r-abcd.qd.je");
+    expect(exported.settings.cloudflareApiKey).toBeUndefined();
+    expect(exported.settings.cloudflareEmail).toBeUndefined();
+    expect(Object.hasOwn(exported.settings, "cloudflareApiKey")).toBe(false);
+    expect(Object.hasOwn(exported.settings, "cloudflareEmail")).toBe(false);
+  });
 });
