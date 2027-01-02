@@ -46,7 +46,7 @@ export function reasoningScope({ provider = FORMATS.CODEX, model, connectionId, 
   const workspace = account?.workspaceId || account?.chatgptAccountId || account?.accountId;
   const transport = PROVIDERS[provider];
   const format = targetFormat || transport?.format;
-  const policy = resolveThinkingReplay(transport, format, model);
+  const policy = resolveThinkingReplay(transport || (format === FORMATS.GEMINI ? PROVIDERS.gemini : null), format, model);
   const codex = policy.protocol === "codex";
   const native = Array.isArray(body?.input);
   const shared = policy.scope === "session" && !!session && policy.enabled;

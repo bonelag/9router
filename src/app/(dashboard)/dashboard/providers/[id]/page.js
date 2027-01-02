@@ -9,6 +9,7 @@ import { Card, Button, Badge, Input, Modal, CardSkeleton, OAuthModal, KiroOAuthW
 import { OAUTH_PROVIDERS, APIKEY_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, getProviderAlias, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
+import { resolveGeminiCompatibleBaseUrl } from "open-sse/services/geminiCompatibleUrl.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { translate } from "@/i18n/runtime";
@@ -2042,6 +2043,7 @@ export default function ProviderDetailPage() {
   // Determine icon path: OpenAI Compatible providers use specialized icons
   const getHeaderIconPath = () => {
     if (isOpenAICompatible && providerInfo.apiType) {
+      if (providerInfo.apiType === "gemini") return "/providers/gemini.png";
       return providerInfo.apiType === "responses" ? "/providers/oai-r.png" : "/providers/oai-cc.png";
     }
     if (isAnthropicCompatible) {
@@ -2139,8 +2141,16 @@ export default function ProviderDetailPage() {
             <div className="min-w-0">
               <h2 className="text-lg font-semibold">{isAnthropicCompatible ? "Anthropic Compatible Details" : "OpenAI Compatible Details"}</h2>
               <p className="break-all text-sm text-text-muted">
-                {isAnthropicCompatible ? "Messages API" : (providerNode.apiType === "responses" ? "Responses API" : "Chat Completions")} · {(providerNode.baseUrl || "").replace(/\/$/, "")}/
-                {isAnthropicCompatible ? "messages" : (providerNode.apiType === "responses" ? "responses" : "chat/completions")}
+                {isAnthropicCompatible
+                  ? "Messages API"
+                  : providerNode.apiType === "gemini"
+                    ? "Google Gemini API"
+                    : (providerNode.apiType === "responses" ? "Responses API" : "Chat Completions")} ·{" "}
+                {isAnthropicCompatible
+                  ? `${(providerNode.baseUrl || "").replace(/\/$/, "")}/messages`
+                  : providerNode.apiType === "gemini"
+                    ? `${resolveGeminiCompatibleBaseUrl(providerNode.baseUrl)}/models/{model}:streamGenerateContent`
+                    : `${(providerNode.baseUrl || "").replace(/\/$/, "")}/${providerNode.apiType === "responses" ? "responses" : "chat/completions"}`}
               </p>
             </div>
             <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">

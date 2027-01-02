@@ -512,7 +512,15 @@ export function createSSEStream(options = {}) {
           //   data: [DONE]\n\n
           // Without it they can hang until timeout and trigger failover.
           // Gemini-family clients (Antigravity, Vertex, Gemini) reject this sentinel with 400 syntax errors.
-          const isGeminiFamily = provider === "antigravity" || provider === "gemini" || provider === "vertex" || provider === "google-ai-plan";
+          const isGeminiFamily =
+            provider === "antigravity" ||
+            provider === "gemini" ||
+            provider === "vertex" ||
+            provider === "google-ai-plan" ||
+            targetFormat === FORMATS.GEMINI ||
+            targetFormat === FORMATS.GEMINI_CLI ||
+            targetFormat === FORMATS.VERTEX ||
+            targetFormat === FORMATS.ANTIGRAVITY;
           if (!streamDoneSent && !isGeminiFamily) {
             const doneOutput = "data: [DONE]\n\n";
             reqLogger?.appendConvertedChunk?.(doneOutput);
@@ -622,9 +630,10 @@ export function createSSETransformStreamWithLogger(targetFormat, sourceFormat, p
   });
 }
 
-export function createPassthroughStreamWithLogger(provider = null, reqLogger = null, model = null, connectionId = null, body = null, onStreamComplete = null, apiKey = null, toolNameMap = null, onTerminal = null) {
+export function createPassthroughStreamWithLogger(provider = null, reqLogger = null, model = null, connectionId = null, body = null, onStreamComplete = null, apiKey = null, toolNameMap = null, onTerminal = null, targetFormat = null) {
   return createSSEStream({
     mode: STREAM_MODE.PASSTHROUGH,
+    targetFormat,
     provider,
     reqLogger,
     toolNameMap,

@@ -1,6 +1,18 @@
 import { PROVIDERS } from "../config/providers.js";
 import { OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
 import { ROLE } from "../translator/schema/roles.js";
+import {
+  GEMINI_COMPAT_BASE,
+  resolveGeminiCompatibleBaseUrl,
+  buildGeminiCompatibleUrl,
+  buildGeminiCompatibleModelsUrl,
+} from "./geminiCompatibleUrl.js";
+
+export {
+  resolveGeminiCompatibleBaseUrl,
+  buildGeminiCompatibleUrl,
+  buildGeminiCompatibleModelsUrl,
+};
 
 const OPENAI_COMPATIBLE_PREFIX = "openai-compatible-";
 const OPENAI_COMPATIBLE_DEFAULTS = {
@@ -20,16 +32,22 @@ export function isAnthropicCompatible(provider) {
   return typeof provider === "string" && provider.startsWith(ANTHROPIC_COMPATIBLE_PREFIX);
 }
 
-// Resolve the API type (chat vs responses) for an openai-compatible node.
+// Resolve the API type (chat, responses, or gemini) for an openai-compatible node.
 // The stored apiType on the connection's providerSpecificData (kept in sync with
 // the node on create/update) is authoritative. Falls back to the node ID
 // substring for legacy nodes created before apiType was persisted — their IDs
-// embed the type: openai-compatible-<chat|responses>-<uuid>.
+// embed the type: openai-compatible-<chat|responses|gemini>-<uuid>.
 export function resolveOpenAICompatibleApiType(provider, credentials = null) {
   const stored = credentials?.providerSpecificData?.apiType;
-  if (stored === "chat" || stored === "responses") return stored;
-  return typeof provider === "string" && provider.includes("responses") ? "responses" : "chat";
+  if (stored === "chat" || stored === "responses" || stored === "gemini") return stored;
+  if (typeof provider === "string") {
+    if (provider.includes("responses")) return "responses";
+    if (provider.includes("gemini")) return "gemini";
+  }
+  return "chat";
 }
+
+// (URL helpers live in ./geminiCompatibleUrl.js and are re-exported above.)
 
 // Detect request format from body structure
 export function detectFormat(body) {
@@ -115,10 +133,17 @@ export function detectFormat(body) {
 function getProviderConfig(provider, credentials = null) {
   if (isOpenAICompatible(provider)) {
     const apiType = resolveOpenAICompatibleApiType(provider, credentials);
+    if (apiType === "gemini") {
+      return {
+        ...PROVIDERS.gemini,
+        format: "gemini",
+        baseUrl: GEMINI_COMPAT_BASE,
+      };
+    }
     return {
       ...PROVIDERS.openai,
       format: apiType === "responses" ? "openai-responses" : "openai",
-      baseUrl: OPENAI_COMPATIBLE_DEFAULTS.baseUrl,
+      baseUrl: OPENAI_COMPAT_BASE,
     };
   }
   if (isAnthropicCompatible(provider)) {
@@ -134,7 +159,9 @@ function getProviderConfig(provider, credentials = null) {
 // Get target format for provider
 export function getTargetFormat(provider, credentials = null) {
   if (isOpenAICompatible(provider)) {
-    return resolveOpenAICompatibleApiType(provider, credentials) === "responses" ? "openai-responses" : "openai";
+    const apiType = resolveOpenAICompatibleApiType(provider, credentials);
+    if (apiType === "gemini") return "gemini";
+    return apiType === "responses" ? "openai-responses" : "openai";
   }
   if (isAnthropicCompatible(provider)) {
     return "claude";

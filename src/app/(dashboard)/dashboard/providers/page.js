@@ -949,10 +949,12 @@ const ApiKeyProviderCard = memo(function ApiKeyProviderCard({
   };
 
   const getIconPath = () => {
-    if (isCompatible && provider.apiType)
+    if (isCompatible && provider.apiType) {
+      if (provider.apiType === "gemini") return "/providers/gemini.png";
       return provider.apiType === "responses"
         ? "/providers/oai-r.png"
         : "/providers/oai-cc.png";
+    }
     if (isAnthropicCompatible) return "/providers/anthropic-m.png";
     return getProviderIconSrc(provider.id);
   };
@@ -1027,9 +1029,11 @@ const ApiKeyProviderCard = memo(function ApiKeyProviderCard({
                     {getStatusDisplay(connected, error, errorCode)}
                     {isCompatible && (
                       <Badge variant="default" size="sm">
-                        {provider.apiType === "responses"
-                          ? "Responses"
-                          : "Chat"}
+                        {provider.apiType === "gemini"
+                          ? "Gemini"
+                          : provider.apiType === "responses"
+                            ? "Responses"
+                            : "Chat"}
                       </Badge>
                     )}
                     {isAnthropicCompatible && (

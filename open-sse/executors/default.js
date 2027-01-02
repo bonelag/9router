@@ -1,8 +1,9 @@
 import { BaseExecutor } from "./base.js";
 import { createHash, randomUUID } from "node:crypto";
 import { PROVIDERS, PROVIDER_OAUTH } from "../config/providers.js";
-import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, selectAnthropicBeta, mergeAnthropicBeta } from "../providers/shared.js";
-import { resolveOpenAICompatibleApiType } from "../services/provider.js";
+import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, GEMINI_COMPAT_BASE, selectAnthropicBeta, mergeAnthropicBeta } from "../providers/shared.js";
+import { resolveOpenAICompatibleApiType, buildGeminiCompatibleUrl } from "../services/provider.js";
+import { DEFAULT_SAFETY_SETTINGS } from "../translator/formats/gemini.js";
 import { OAUTH_ENDPOINTS, buildKimiHeaders, NOUS_ATTRIBUTION, CLAUDE_SYSTEM_PROMPT } from "../config/appConstants.js";
 import { buildClineHeaders } from "../shared/clineAuth.js";
 import { buildKiroIdentityHeaders } from "../shared/kiroIdentity.js";
@@ -125,7 +126,11 @@ export class DefaultExecutor extends BaseExecutor {
       args = { ...args, directFetch: CLAUDE_TLS_DIRECT_FETCH };
     }
     const result = await super.execute(args);
-    if (this.config.format !== "gemini" || !result?.response?.ok) return result;
+    const isGeminiFormat =
+      this.config.format === "gemini" ||
+      (this.provider?.startsWith?.("openai-compatible-") &&
+        resolveOpenAICompatibleApiType(this.provider, args.credentials) === "gemini");
+    if (!isGeminiFormat || !result?.response?.ok) return result;
     const maxHops = getGeminiLongDecodeHops(this.provider, args.model, result.transformedBody?.generationConfig, args.stream);
     if (!maxHops) return result;
     const nextHop = async (continuationToken) =>
@@ -141,7 +146,10 @@ export class DefaultExecutor extends BaseExecutor {
   }
 
   transformRequest(model, body, stream, credentials) {
-    let transformed = this.applyJsonSchemaFallback(this.applyNousAttribution(model, body, stream, credentials));
+    let transformed = this.applyJsonSchemaFallback(
+      this.applyNousAttribution(model, body, stream, credentials),
+      credentials
+    );
 
     if (transformed && typeof transformed === "object") {
       // OpenAI-compatible upstreams (NVIDIA NIM, DeepSeek) reject `stream_options` on
@@ -179,6 +187,7 @@ export class DefaultExecutor extends BaseExecutor {
       // Covers passthrough/legacy paths that skip prepareClaudeRequest.
       this.sanitizeAnthropicCompatibleBody(transformed, credentials);
       transformed = this.normalizeOpenAICompatibleResponsesBody(transformed, credentials);
+      transformed = this.sanitizeGeminiCompatibleBody(transformed, credentials);
     }
 
     // Fingerprint work must happen on the final business body: token savers,
@@ -384,9 +393,51 @@ export class DefaultExecutor extends BaseExecutor {
     return { ...body, tags: [...new Set(tags)] };
   }
 
+  // Sanitize Gemini-format requests sent through openai-compatible-* nodes with apiType="gemini":
+  // - Official Gemini REST API rejects top-level `model` (model is in URL).
+  // - Strict relays (e.g. api.pirten.com) reject auto-injected safetySettings with threshold="OFF".
+  // - Empty `generationConfig: {}` is stripped so minimal payloads stay clean.
+  sanitizeGeminiCompatibleBody(body, credentials) {
+    if (
+      !this.provider?.startsWith?.("openai-compatible-") ||
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body) ||
+      resolveOpenAICompatibleApiType(this.provider, credentials) !== "gemini"
+    ) {
+      return body;
+    }
+
+    const next = { ...body };
+    delete next.model;
+
+    if (
+      next.safetySettings === DEFAULT_SAFETY_SETTINGS ||
+      (Array.isArray(next.safetySettings) &&
+        next.safetySettings.length > 0 &&
+        next.safetySettings.every((s) => s?.threshold === "OFF"))
+    ) {
+      delete next.safetySettings;
+    }
+
+    if (
+      next.generationConfig &&
+      typeof next.generationConfig === "object" &&
+      !Array.isArray(next.generationConfig) &&
+      Object.keys(next.generationConfig).length === 0
+    ) {
+      delete next.generationConfig;
+    }
+
+    return next;
+  }
+
   // Fallback json_schema → json_object for openai-compatible providers without native Structured Output.
-  applyJsonSchemaFallback(body) {
+  applyJsonSchemaFallback(body, credentials = null) {
     if (!this.provider?.startsWith?.("openai-compatible-")) return body;
+    if (resolveOpenAICompatibleApiType(this.provider, credentials) === "gemini" || Array.isArray(body?.contents)) {
+      return body;
+    }
     const rf = body?.response_format;
     if (rf?.type !== "json_schema" || !rf.json_schema?.schema) return body;
 
@@ -411,9 +462,14 @@ export class DefaultExecutor extends BaseExecutor {
       return rt.urlSuffix ? `${rt.baseUrl}${rt.urlSuffix}` : rt.baseUrl;
     }
     if (this.provider?.startsWith?.("openai-compatible-")) {
+      const apiType = resolveOpenAICompatibleApiType(this.provider, credentials);
+      if (apiType === "gemini") {
+        const baseUrl = credentials?.providerSpecificData?.baseUrl || GEMINI_COMPAT_BASE;
+        return buildGeminiCompatibleUrl(baseUrl, model, stream);
+      }
       const baseUrl = credentials?.providerSpecificData?.baseUrl || OPENAI_COMPAT_BASE;
       const normalized = baseUrl.replace(/\/$/, "");
-      const path = resolveOpenAICompatibleApiType(this.provider, credentials) === "responses" ? "/responses" : "/chat/completions";
+      const path = apiType === "responses" ? "/responses" : "/chat/completions";
       return `${normalized}${path}`;
     }
     if (this.provider?.startsWith?.("anthropic-compatible-")) {
@@ -441,7 +497,10 @@ export class DefaultExecutor extends BaseExecutor {
   }
 
   // Fallback descriptor for providers without an explicit entry in AUTH_DESCRIPTORS.
-  resolveAuthDescriptor() {
+  resolveAuthDescriptor(credentials = null) {
+    if (this.provider?.startsWith?.("openai-compatible-") && resolveOpenAICompatibleApiType(this.provider, credentials) === "gemini") {
+      return { apiKey: { header: "x-goog-api-key", scheme: "raw" }, oauth: { header: "Authorization", scheme: "bearer" } };
+    }
     if (this.provider?.startsWith?.("anthropic-compatible-")) {
       return { apiKey: { header: "x-api-key", scheme: "raw" }, oauth: { header: "Authorization", scheme: "bearer" }, anthropicVersion: true };
     }
@@ -454,7 +513,7 @@ export class DefaultExecutor extends BaseExecutor {
   buildHeaders(credentials, stream = true, url, model, body = null) {
     const rt = credentials?.runtimeTransport;
     const headers = { "Content-Type": "application/json", ...(rt ? rt.headers : this.config.headers) };
-    const desc = rt?.auth || AUTH_DESCRIPTORS[this.provider] || this.resolveAuthDescriptor();
+    const desc = rt?.auth || AUTH_DESCRIPTORS[this.provider] || this.resolveAuthDescriptor(credentials);
     // Hooks run BEFORE auth so dynamic overlays can't clobber the token.
     for (const hook of desc.hooks || []) HEADER_HOOKS[hook]?.(headers, credentials);
     applyAuth(headers, desc, credentials);

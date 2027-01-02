@@ -1,9 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import PropTypes from "prop-types";
 import { Badge, Button, Input, Modal, Select } from "@/shared/components";
-import { buildCustomProviderHeaders } from "@/shared/utils/customProviderHeaders";
+import {
+  USER_AGENT_PRESETS,
+  applyUserAgentPreset,
+  buildCustomProviderHeaders,
+  findUserAgentPresetId,
+} from "@/shared/utils/customProviderHeaders";
+import { GEMINI_COMPAT_BASE } from "open-sse/services/geminiCompatibleUrl.js";
 
 const VARIANT_CONFIG = {
   openai: {
@@ -33,9 +39,11 @@ const VARIANT_CONFIG = {
 const API_TYPE_OPTIONS = [
   { value: "chat", label: "Chat Completions" },
   { value: "responses", label: "Responses API" },
+  { value: "gemini", label: "Google Gemini API" },
 ];
 
 function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
+  const uaInputId = useId();
   const config = VARIANT_CONFIG[variant];
   const initialFormData = () => ({
     name: "",
@@ -122,6 +130,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           baseUrl: formData.baseUrl,
           apiKey: checkKey,
           type: config.type,
+          ...(config.hasApiType ? { apiType: formData.apiType } : {}),
           modelId: checkModelId.trim() || undefined,
           headersEnabled: true,
           customHeaders,
@@ -183,7 +192,16 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
             options={API_TYPE_OPTIONS}
             value={formData.apiType}
             onChange={(e) => {
-              setFormData({ ...formData, apiType: e.target.value, baseUrl: config.defaultBaseUrl });
+              const nextApiType = e.target.value;
+              const prevBase = (formData.baseUrl || "").trim();
+              const isDefaultBase =
+                !prevBase ||
+                prevBase === config.defaultBaseUrl ||
+                prevBase === GEMINI_COMPAT_BASE;
+              const nextBaseUrl = isDefaultBase
+                ? (nextApiType === "gemini" ? GEMINI_COMPAT_BASE : config.defaultBaseUrl)
+                : formData.baseUrl;
+              setFormData({ ...formData, apiType: nextApiType, baseUrl: nextBaseUrl });
               setValidationResult(null);
             }}
           />
@@ -195,19 +213,52 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
             setFormData({ ...formData, baseUrl: e.target.value });
             setValidationResult(null);
           }}
-          placeholder={config.defaultBaseUrl}
-          hint={config.baseUrlHint}
+          placeholder={config.hasApiType && formData.apiType === "gemini" ? GEMINI_COMPAT_BASE : config.defaultBaseUrl}
+          hint={
+            config.hasApiType && formData.apiType === "gemini"
+              ? "Use the base URL (bare host, /v1, or /v1beta) for your Google Gemini API. Trailing /v1 automatically maps to /v1beta."
+              : config.baseUrlHint
+          }
         />
-        <Input
-          label="Custom User-Agent"
-          value={formData.customUserAgent}
-          onChange={(e) => {
-            setFormData({ ...formData, customUserAgent: e.target.value });
-            setValidationResult(null);
-          }}
-          placeholder="Mozilla/5.0 ... Chrome/136.0.0.0 Safari/537.36"
-          hint="Leave blank to use the default Chrome User-Agent."
-        />
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor={uaInputId} className="text-sm font-medium text-text-main">
+              Custom User-Agent
+            </label>
+            <select
+              aria-label="User-Agent preset"
+              value={findUserAgentPresetId(formData.customUserAgent)}
+              onChange={(e) => {
+                const next = applyUserAgentPreset(e.target.value, formData.customHeaders);
+                if (!next) return;
+                setFormData({
+                  ...formData,
+                  customUserAgent: next.customUserAgent,
+                  customHeaders: next.customHeaders,
+                });
+                setValidationResult(null);
+              }}
+              className="lg-inset rounded-lg px-2.5 py-1 text-xs text-text-main max-w-[220px] focus:outline-none focus:ring-2 focus:ring-brand-500/25"
+            >
+              <option value="">Presets...</option>
+              {USER_AGENT_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Input
+            id={uaInputId}
+            value={formData.customUserAgent}
+            onChange={(e) => {
+              setFormData({ ...formData, customUserAgent: e.target.value });
+              setValidationResult(null);
+            }}
+            placeholder="Mozilla/5.0 ... Chrome/136.0.0.0 Safari/537.36"
+            hint="Leave blank to use the default Chrome User-Agent, or choose a preset above."
+          />
+        </div>
         <div className="flex flex-col gap-2 py-1">
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -285,8 +336,16 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           label="Model ID (optional)"
           value={checkModelId}
           onChange={(e) => setCheckModelId(e.target.value)}
-          placeholder={config.modelIdPlaceholder}
-          hint="If provider lacks /models endpoint, enter a model ID to validate via chat/completions instead."
+          placeholder={
+            config.hasApiType && formData.apiType === "gemini"
+              ? "e.g. gemini-2.5-flash, gemini-4-neon-high"
+              : config.modelIdPlaceholder
+          }
+          hint={
+            config.hasApiType && formData.apiType === "gemini"
+              ? "If provider lacks /models endpoint, enter a model ID to validate via generateContent instead."
+              : "If provider lacks /models endpoint, enter a model ID to validate via chat/completions instead."
+          }
         />
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <Button

@@ -4,6 +4,7 @@ import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, FREE_PROVIDE
 import { withModelCapabilities, discoverConnectionModels } from "@/lib/modelCatalog/discovery";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { customProviderFetch } from "open-sse/utils/customHeaders.js";
+import { buildGeminiCompatibleModelsUrl, resolveOpenAICompatibleApiType } from "open-sse/services/provider.js";
 
 /**
  * Fetch /models for openai-/anthropic-compatible custom nodes.
@@ -81,10 +82,15 @@ async function listModels({ params }, forceRefresh) {
       if (!baseUrl) {
         return NextResponse.json({ error: "No base URL configured for OpenAI compatible provider" }, { status: 400 });
       }
-      const url = `${baseUrl.replace(/\/$/, "")}/models`;
+      const isGemini = resolveOpenAICompatibleApiType(connection.provider, connection) === "gemini";
+      const url = isGemini
+        ? buildGeminiCompatibleModelsUrl(baseUrl)
+        : `${baseUrl.replace(/\/$/, "")}/models`;
       const response = await fetchCompatibleProviderModels(url, {
         "Content-Type": "application/json",
-        "Authorization": `Bearer ${connection.apiKey}`,
+        ...(isGemini
+          ? { "x-goog-api-key": connection.apiKey }
+          : { "Authorization": `Bearer ${connection.apiKey}` }),
       }, connection);
 
       if (!response.ok) {
@@ -97,7 +103,24 @@ async function listModels({ params }, forceRefresh) {
       }
 
       const data = await response.json();
-      const models = data.data || data.models || [];
+      const rawModels = data.models || data.data || [];
+      const models = isGemini
+        ? rawModels
+            .map((m) => {
+              const rawId = typeof m?.id === "string" && m.id
+                ? m.id
+                : (typeof m?.name === "string" ? m.name.replace(/^models\//i, "") : "");
+              if (!rawId) return null;
+              return {
+                ...m,
+                id: rawId,
+                name: m.displayName || m.name || rawId,
+                ...(Number.isFinite(m.inputTokenLimit) ? { contextLength: m.inputTokenLimit } : {}),
+                ...(Number.isFinite(m.outputTokenLimit) ? { maxOutputTokens: m.outputTokenLimit } : {}),
+              };
+            })
+            .filter(Boolean)
+        : (data.data || data.models || []);
 
       return NextResponse.json({
         provider: connection.provider,

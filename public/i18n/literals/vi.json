@@ -497,5 +497,11 @@
   "Select at least one account": "Vui lòng chọn ít nhất một tài khoản",
   "Failed to save model settings": "Không thể lưu cài đặt mô hình",
   "Failed to reset model settings": "Không thể đặt lại cài đặt mô hình",
-  "Scroll to latest message": "Cuộn xuống tin nhắn mới nhất"
+  "Scroll to latest message": "Cuộn xuống tin nhắn mới nhất",
+  "Google Gemini API": "Google Gemini API",
+  "Use the base URL (bare host, /v1, or /v1beta) for your Google Gemini API. Trailing /v1 automatically maps to /v1beta.": "Nhập Base URL (host gốc, /v1 hoặc /v1beta) cho Google Gemini API. Đuôi /v1 sẽ tự động hiểu là /v1beta.",
+  "If provider lacks /models endpoint, enter a model ID to validate via generateContent instead.": "Nếu provider không có endpoint /models, hãy nhập Model ID để kiểm tra qua generateContent.",
+  "e.g. gemini-2.5-flash, gemini-4-neon-high": "ví dụ: gemini-2.5-flash, gemini-4-neon-high",
+  "Presets...": "Mẫu có sẵn...",
+  "Leave blank to use the default Chrome User-Agent, or choose a preset above.": "Để trống để dùng Chrome User-Agent mặc định, hoặc chọn mẫu có sẵn ở trên."
 }

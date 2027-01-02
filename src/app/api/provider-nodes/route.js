@@ -3,6 +3,7 @@ import { createProviderConnection, createProviderNode, getProviderNodes } from "
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
 import { isLocalhostDashboardRequest } from "@/lib/auth/localRequest";
 import { OPENAI_COMPATIBLE_PREFIX, ANTHROPIC_COMPATIBLE_PREFIX, CUSTOM_EMBEDDING_PREFIX } from "@/shared/constants/providers";
+import { GEMINI_COMPAT_BASE } from "open-sse/providers/shared.js";
 import { generateId } from "@/shared/utils";
 
 export const dynamic = "force-dynamic";
@@ -98,16 +99,19 @@ export async function POST(request) {
     let node = null;
 
     if (nodeType === "openai-compatible") {
-      if (!apiType || !["chat", "responses"].includes(apiType)) {
+      if (!apiType || !["chat", "responses", "gemini"].includes(apiType)) {
         return NextResponse.json({ error: "Invalid OpenAI compatible API type" }, { status: 400 });
       }
+
+      const defaultBaseUrl =
+        apiType === "gemini" ? GEMINI_COMPAT_BASE : OPENAI_COMPATIBLE_DEFAULTS.baseUrl;
 
       node = await createProviderNode({
         id: `${OPENAI_COMPATIBLE_PREFIX}${apiType}-${generateId()}`,
         type: "openai-compatible",
         prefix: prefix.trim(),
         apiType,
-        baseUrl: (baseUrl || OPENAI_COMPATIBLE_DEFAULTS.baseUrl).trim(),
+        baseUrl: (baseUrl || defaultBaseUrl).trim(),
         name: name.trim(),
         headersEnabled: headersEnabled === true,
         customHeaders: Array.isArray(customHeaders) ? customHeaders : [],

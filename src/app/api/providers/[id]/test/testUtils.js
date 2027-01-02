@@ -4,6 +4,7 @@ import { testProxyUrl } from "@/lib/network/proxyTest";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { customProviderFetch, isClaudeCodeCustomHeaders, resolveAnthropicCompatibleMessagesUrl } from "open-sse/utils/customHeaders.js";
+import { buildGeminiCompatibleModelsUrl, resolveOpenAICompatibleApiType } from "open-sse/services/provider.js";
 import { probeDesearchApiKey } from "open-sse/services/desearch.js";
 import { ANTIGRAVITY_IDE_USER_AGENT } from "open-sse/providers/shared.js";
 import { GOOGLE_AI_PLAN_USER_AGENT } from "open-sse/providers/registry/google-ai-plan.js";
@@ -585,8 +586,14 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
     const modelsBase = connection.providerSpecificData?.baseUrl;
     if (!modelsBase) return { valid: false, error: "Missing base URL" };
     try {
-      const res = await customProviderFetch(`${modelsBase.replace(/\/$/, "")}/models`, {
-        headers: { "Authorization": `Bearer ${connection.apiKey}` },
+      const isGemini = resolveOpenAICompatibleApiType(connection.provider, connection) === "gemini";
+      const url = isGemini
+        ? buildGeminiCompatibleModelsUrl(modelsBase)
+        : `${modelsBase.replace(/\/$/, "")}/models`;
+      const res = await customProviderFetch(url, {
+        headers: isGemini
+          ? { "x-goog-api-key": connection.apiKey }
+          : { "Authorization": `Bearer ${connection.apiKey}` },
         providerSpecificData: connection.providerSpecificData,
         proxyOptions: effectiveProxy ? {
           connectionProxyEnabled: effectiveProxy.connectionProxyEnabled === true,

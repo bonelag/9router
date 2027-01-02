@@ -3,8 +3,8 @@ import { shouldRefreshCredentials } from "../services/oauthCredentialManager.js"
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { applyCustomHeaders } from "../utils/customHeaders.js";
 import { dbg } from "../utils/debugLog.js";
-import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
-import { resolveOpenAICompatibleApiType } from "../services/provider.js";
+import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, GEMINI_COMPAT_BASE } from "../providers/shared.js";
+import { resolveOpenAICompatibleApiType, buildGeminiCompatibleUrl } from "../services/provider.js";
 import { retryTokenRateLimitResponse } from "../services/tokenRateLimitRetry.js";
 
 /**
@@ -31,9 +31,14 @@ export class BaseExecutor {
 
   buildUrl(model, stream, urlIndex = 0, credentials = null) {
     if (this.provider?.startsWith?.("openai-compatible-")) {
+      const apiType = resolveOpenAICompatibleApiType(this.provider, credentials);
+      if (apiType === "gemini") {
+        const baseUrl = credentials?.providerSpecificData?.baseUrl || GEMINI_COMPAT_BASE;
+        return buildGeminiCompatibleUrl(baseUrl, model, stream);
+      }
       const baseUrl = credentials?.providerSpecificData?.baseUrl || OPENAI_COMPAT_BASE;
       const normalized = baseUrl.replace(/\/$/, "");
-      const path = resolveOpenAICompatibleApiType(this.provider, credentials) === "responses" ? "/responses" : "/chat/completions";
+      const path = apiType === "responses" ? "/responses" : "/chat/completions";
       return `${normalized}${path}`;
     }
     if (this.provider?.startsWith?.("anthropic-compatible-")) {
@@ -60,6 +65,15 @@ export class BaseExecutor {
       }
       if (!headers["anthropic-version"]) {
         headers["anthropic-version"] = ANTHROPIC_API_VERSION;
+      }
+    } else if (
+      this.provider?.startsWith?.("openai-compatible-") &&
+      resolveOpenAICompatibleApiType(this.provider, credentials) === "gemini"
+    ) {
+      if (credentials.apiKey) {
+        headers["x-goog-api-key"] = credentials.apiKey;
+      } else if (credentials.accessToken) {
+        headers["Authorization"] = `Bearer ${credentials.accessToken}`;
       }
     } else {
       // Standard Bearer token auth for other providers

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
 import { isLocalRequest } from "@/dashboardGuard";
 import { customHeadersFrom, customProviderFetch } from "open-sse/utils/customHeaders.js";
+import { buildGeminiCompatibleModelsUrl, buildGeminiCompatibleUrl } from "open-sse/services/provider.js";
 
 // Fetch with timeout; always applies custom headers + bypasses Next.js UA override.
 const fetchWithTimeout = (url, options, timeout = 10000) => {
@@ -57,11 +58,23 @@ const getChatErrorMessage = (status) => {
   return `Chat request failed (${status})`;
 };
 
+const readUpstreamError = async (res) => {
+  try {
+    const text = await res.text();
+    if (!text) return "";
+    const parsed = JSON.parse(text);
+    const msg = parsed?.error?.message || parsed?.message || "";
+    return typeof msg === "string" ? msg.trim().slice(0, 240) : "";
+  } catch {
+    return "";
+  }
+};
+
 // POST /api/provider-nodes/validate - Validate API key against base URL
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { baseUrl, apiKey, type, modelId, headersEnabled, customHeaders } = body;
+    const { baseUrl, apiKey, type, apiType, modelId, headersEnabled, customHeaders } = body;
     const hdrOpts = { headersEnabled, customHeaders };
 
     if (!baseUrl || !apiKey) {
@@ -185,6 +198,52 @@ export async function POST(request) {
       }
 
       return NextResponse.json({ valid: false, error: getModelsErrorMessage(res.status) });
+    }
+
+    // Google Gemini API Compatible Validation
+    if (apiType === "gemini") {
+      const modelsUrl = buildGeminiCompatibleModelsUrl(baseUrl);
+      const res = await fetchWithTimeout(modelsUrl, {
+        headers: { "x-goog-api-key": apiKey },
+        ...hdrOpts,
+      });
+
+      if (res.ok) return NextResponse.json({ valid: true, method: "models" });
+
+      if (res.status === 401 || res.status === 403) {
+        return NextResponse.json({ valid: false, error: "API key unauthorized" });
+      }
+
+      if (modelId?.trim()) {
+        const generateUrl = buildGeminiCompatibleUrl(baseUrl, modelId.trim(), false);
+        const chatRes = await fetchWithTimeout(generateUrl, {
+          method: "POST",
+          headers: {
+            "x-goog-api-key": apiKey,
+            "Content-Type": "application/json",
+          },
+          ...hdrOpts,
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: "ping" }] }],
+            generationConfig: { maxOutputTokens: 1 },
+          }),
+        });
+        if (chatRes.ok) {
+          return NextResponse.json({ valid: true, method: "chat" });
+        }
+        const upstreamErr = await readUpstreamError(chatRes);
+        return NextResponse.json({
+          valid: false,
+          error: upstreamErr || getChatErrorMessage(chatRes.status),
+          method: "chat",
+        });
+      }
+
+      const upstreamErr = await readUpstreamError(res);
+      return NextResponse.json({
+        valid: false,
+        error: upstreamErr || getModelsErrorMessage(res.status),
+      });
     }
 
     // OpenAI Compatible Validation (Default)

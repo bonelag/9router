@@ -16,6 +16,7 @@ import {
 } from "open-sse/services/nous.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
 import { customHeadersFrom, customProviderFetch, isClaudeCodeCustomHeaders, resolveAnthropicCompatibleMessagesUrl } from "open-sse/utils/customHeaders.js";
+import { buildGeminiCompatibleModelsUrl, resolveOpenAICompatibleApiType } from "open-sse/services/provider.js";
 import { CLAUDE_SYSTEM_PROMPT } from "open-sse/config/appConstants.js";
 import { createKimiApiKeyProbe, isKimiApiKeyAccepted } from "open-sse/services/kimi.js";
 
@@ -119,9 +120,14 @@ export async function POST(request) {
         if (!node) {
           return NextResponse.json({ error: "OpenAI Compatible node not found" }, { status: 404 });
         }
-        const modelsUrl = `${node.baseUrl?.replace(/\/$/, "")}/models`;
+        const isGemini = resolveOpenAICompatibleApiType(provider, { providerSpecificData: node }) === "gemini";
+        const modelsUrl = isGemini
+          ? buildGeminiCompatibleModelsUrl(node.baseUrl)
+          : `${node.baseUrl?.replace(/\/$/, "")}/models`;
         const res = await customProviderFetch(modelsUrl, {
-          headers: { "Authorization": `Bearer ${apiKey}` },
+          headers: isGemini
+            ? { "x-goog-api-key": apiKey }
+            : { "Authorization": `Bearer ${apiKey}` },
           providerSpecificData: customHeadersFrom(node),
         });
         isValid = res.ok;
